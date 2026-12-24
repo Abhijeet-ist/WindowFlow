@@ -87,4 +87,4 @@ Please keep these principles intact in every PR:
    git tag -a v<version> -m "WindowFlow v<version> — <title>"
    git push origin v<version>
    ```
-6. Publish via `gh release create v<version> dist/WindowFlow-<version>-arm64.dmg dist/WindowFlow-<version>-arm64.zip dist/SHA256SUMS.txt --title "WindowFlow v<version> — <title>" --notes-file dist/RELEASE_NOTES_v<version>.md`.
+6. Publish via `gh release create v<version> dist/WindowFlow-<version>-arm64.dmg dist/WindowFlow-<version>-arm64.zip dist/SHA256SUMS.txt --title "WindowFlow v<version> — <title>" --generate-notes`.
