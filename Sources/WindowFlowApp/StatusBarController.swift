@@ -9,7 +9,7 @@ import WindowFlowMac
 /// - Single left-click toggles WindowFlow ON/OFF
 /// - Double left-click (or right-click / Control-click) opens the dropdown menu
 @MainActor
-final class StatusBarController: NSObject, NSMenuDelegate {
+final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
     private let coordinator: AppCoordinator
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
@@ -263,6 +263,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             window.minSize = NSSize(width: 680, height: 460)
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.isReleasedWhenClosed = false
+            window.delegate = self
             window.center()
             settingsWindow = window
         }
@@ -282,11 +283,26 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             window.setContentSize(NSSize(width: 560, height: 470))
             window.styleMask = [.titled, .closable, .miniaturizable]
             window.isReleasedWhenClosed = false
+            window.delegate = self
             window.center()
             onboardingWindow = window
         }
         onboardingWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow else { return }
+        if closing === settingsWindow {
+            coordinator.setInspectorVisible(false)
+            closing.delegate = nil
+            closing.contentViewController = nil
+            settingsWindow = nil
+        } else if closing === onboardingWindow {
+            closing.delegate = nil
+            closing.contentViewController = nil
+            onboardingWindow = nil
+        }
     }
 
     @objc private func quitApp() {
