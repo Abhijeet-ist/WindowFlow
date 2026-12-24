@@ -1,3 +1,4 @@
+import AppKit
 import Observation
 import SwiftUI
 import WindowFlowCore
@@ -8,6 +9,7 @@ import WindowFlowMac
 final class SettingsUIState {
     var selectedTab: SettingsView.SettingsTab = .general
     var outcomeFilter: DecisionOutcome?
+    var hoveredPreset: DelayPreset?
 }
 
 struct SettingsView: View {
@@ -21,6 +23,7 @@ struct SettingsView: View {
         case inspector = "Inspector"
 
         var id: String { rawValue }
+
         var icon: String {
             switch self {
             case .general: return "slider.horizontal.3"
@@ -29,28 +32,64 @@ struct SettingsView: View {
             case .inspector: return "waveform.path.ecg.text"
             }
         }
+
+        var shortcutKey: KeyEquivalent {
+            switch self {
+            case .general: return "1"
+            case .apps: return "2"
+            case .guards: return "3"
+            case .inspector: return "4"
+            }
+        }
     }
 
     var body: some View {
         @Bindable var ui = uiState
-        TabView(selection: $ui.selectedTab) {
-            GeneralSettingsTab(coordinator: coordinator)
-                .tabItem { Label("General", systemImage: SettingsTab.general.icon) }
-                .tag(SettingsTab.general)
 
-            AppsSettingsTab(coordinator: coordinator)
-                .tabItem { Label("Apps", systemImage: SettingsTab.apps.icon) }
-                .tag(SettingsTab.apps)
-
-            GuardsSettingsTab(coordinator: coordinator)
-                .tabItem { Label("Guards", systemImage: SettingsTab.guards.icon) }
-                .tag(SettingsTab.guards)
-
-            InspectorTab(coordinator: coordinator, uiState: uiState)
-                .tabItem { Label("Inspector", systemImage: SettingsTab.inspector.icon) }
-                .tag(SettingsTab.inspector)
+        Group {
+            switch uiState.selectedTab {
+            case .general:
+                GeneralSettingsTab(coordinator: coordinator, uiState: uiState)
+            case .apps:
+                AppsSettingsTab(coordinator: coordinator)
+                    .padding(GlassMetrics.spacingXL)
+            case .guards:
+                GuardsSettingsTab(coordinator: coordinator)
+            case .inspector:
+                InspectorTab(coordinator: coordinator, uiState: uiState)
+                    .padding(GlassMetrics.spacingXL)
+            }
         }
-        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .background {
+            // Invisible tab shortcuts (Cmd-1…Cmd-4) hidden from VoiceOver and Tab focus order.
+            HStack(spacing: 0) {
+                ForEach(SettingsTab.allCases) { tab in
+                    Button(tab.rawValue) {
+                        uiState.selectedTab = tab
+                    }
+                    .keyboardShortcut(tab.shortcutKey, modifiers: .command)
+                }
+            }
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("Section", selection: $ui.selectedTab) {
+                    ForEach(SettingsTab.allCases) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 340)
+                .accessibilityLabel("Settings section")
+            }
+        }
     }
 }
 
@@ -58,110 +97,386 @@ struct SettingsView: View {
 
 private struct GeneralSettingsTab: View {
     @Bindable var coordinator: AppCoordinator
+    @Bindable var uiState: SettingsUIState
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var isTimedPauseActive: Bool {
+        guard coordinator.settings.enabled,
+              let pausedUntil = coordinator.settings.pausedUntil else {
+            return false
+        }
+        return pausedUntil > Date()
+    }
+
+    private var statusColor: Color {
+        switch coordinator.statusIconState {
+        case .active: return GlassColors.statusActive(for: colorScheme)
+        case .inactive: return .secondary
+        case .needsPermission: return GlassColors.statusWarning(for: colorScheme)
+        }
+    }
+
+    private var statusSymbol: String {
+        switch coordinator.statusIconState {
+        case .active: return "checkmark.circle.fill"
+        case .inactive: return "pause.circle.fill"
+        case .needsPermission: return "exclamationmark.triangle.fill"
+        }
+    }
 
     var body: some View {
-        Form {
-            if !coordinator.isAccessibilityTrusted {
-                Section {
-                    HStack {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                        Text("Accessibility permission is required to read and raise windows.")
-                        Spacer()
-                        Button("Open Settings") {
-                            coordinator.requestAccessibilityAccess()
-                        }
-                    }
-                }
-            }
-
-            Section("Status") {
-                Toggle("Enable hover-to-focus", isOn: Binding(
-                    get: { coordinator.settings.enabled },
-                    set: { value in coordinator.updateSettings { $0.enabled = value; if value { $0.pausedUntil = nil } } }
-                ))
-                HStack {
-                    Text("Current state")
-                    Spacer()
-                    Text(coordinator.statusSummary)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Section("Delay Preset") {
-                Picker("Preset", selection: Binding<DelayPreset?>(
-                    get: { coordinator.settings.matchingPreset },
-                    set: { if let preset = $0 { coordinator.applyPreset(preset) } }
-                )) {
-                    ForEach(DelayPreset.allCases) { preset in
-                        VStack(alignment: .leading) {
-                            Text(preset.displayName)
-                        }
-                        .tag(Optional(preset))
-                    }
-                }
-                .pickerStyle(.segmented)
-
-                HStack {
-                    Text("Hover delay")
-                    Slider(
-                        value: Binding(
-                            get: { Double(coordinator.settings.hoverDelayMs) },
-                            set: { val in coordinator.updateSettings { $0.hoverDelayMs = Int(val.rounded()) } }
-                        ),
-                        in: 0...600,
-                        step: 10
-                    )
-                    Text("\(coordinator.settings.hoverDelayMs) ms")
-                        .monospacedDigit()
-                        .frame(width: 60, alignment: .trailing)
+        ScrollView {
+            VStack(alignment: .leading, spacing: GlassMetrics.spacingCardGap) {
+                if !coordinator.isAccessibilityTrusted {
+                    permissionBanner
                 }
 
-                HStack {
-                    Text("Movement threshold")
-                    Slider(
-                        value: Binding(
-                            get: { coordinator.settings.movementThresholdPoints },
-                            set: { val in coordinator.updateSettings { $0.movementThresholdPoints = (val * 2).rounded() / 2 } }
-                        ),
-                        in: 0...20,
-                        step: 0.5
-                    )
-                    Text(String(format: "%.1f pt", coordinator.settings.movementThresholdPoints))
-                        .monospacedDigit()
-                        .frame(width: 60, alignment: .trailing)
-                }
-            }
+                heroStatusCard
+                presetCard
+                fineTuningCard
+                pauseAndStartupCard
 
-            Section("Pause & Startup") {
-                Picker("Hold to pause", selection: Binding(
-                    get: { coordinator.settings.pauseKey },
-                    set: { key in coordinator.updateSettings { $0.pauseKey = key } }
-                )) {
-                    ForEach(PauseModifierKey.allCases) { key in
-                        Text(key.displayName).tag(key)
-                    }
-                }
-
-                Toggle("Launch at login", isOn: Binding(
-                    get: { coordinator.settings.launchAtLogin },
-                    set: { coordinator.setLaunchAtLogin($0) }
-                ))
-            }
-
-            if let message = coordinator.lastStatusMessage {
-                Section {
+                if let message = coordinator.lastStatusMessage, !message.isEmpty {
                     Text(message)
-                        .font(.caption)
+                        .font(GlassMetrics.rowSubtitleFont)
                         .foregroundStyle(.secondary)
+                        .padding(.horizontal, GlassMetrics.spacingXS)
+                }
+            }
+            .padding(GlassMetrics.spacingXL)
+        }
+    }
+
+    private var permissionBanner: some View {
+        SurfaceCard(tint: GlassColors.statusWarning(for: colorScheme), padding: GlassMetrics.spacingM) {
+            HStack(spacing: GlassMetrics.spacingM) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(GlassColors.statusWarning(for: colorScheme))
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Accessibility permission required")
+                        .font(GlassMetrics.rowLabelFont)
+                        .foregroundStyle(.primary)
+                    Text("Needed only to identify the window under your pointer and raise it when you pause over it.")
+                        .font(GlassMetrics.rowSubtitleFont)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: GlassMetrics.spacingS)
+
+                Button("Open Settings") {
+                    coordinator.requestAccessibilityAccess()
+                }
+                .wfGlassButtonStyle(prominent: true)
+            }
+        }
+    }
+
+    private var heroStatusCard: some View {
+        SurfaceCard(elevated: true) {
+            HStack(spacing: GlassMetrics.spacingL) {
+                appIconView
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: GlassMetrics.spacingXS) {
+                    Text("WindowFlow")
+                        .font(GlassMetrics.heroTitleFont)
+                        .foregroundStyle(.primary)
+
+                    HStack(spacing: 6) {
+                        Image(systemName: statusSymbol)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(statusColor)
+                            .accessibilityHidden(true)
+                        Text(coordinator.statusSummary)
+                            .font(GlassMetrics.rowLabelFont.weight(.regular))
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+
+                Spacer(minLength: GlassMetrics.spacingS)
+
+                if coordinator.settings.enabled {
+                    if isTimedPauseActive {
+                        Button {
+                            coordinator.resumeNow()
+                        } label: {
+                            Label("Resume", systemImage: "play.fill")
+                        }
+                        .wfGlassButtonStyle(prominent: false)
+                        .accessibilityLabel("Resume hover-to-focus now")
+                    } else {
+                        Button {
+                            coordinator.pauseForOneHour()
+                        } label: {
+                            Label("Pause 1 hr", systemImage: "pause.fill")
+                        }
+                        .wfGlassButtonStyle(prominent: false)
+                        .accessibilityLabel("Pause hover-to-focus for 1 hour")
+                    }
+                }
+
+                HStack(spacing: GlassMetrics.spacingS) {
+                    Text(coordinator.settings.enabled ? "On" : "Off")
+                        .font(GlassMetrics.rowLabelFont)
+                        .foregroundStyle(coordinator.settings.enabled ? .primary : .secondary)
+                        .frame(minWidth: 24, alignment: .trailing)
+
+                    Toggle("Enable hover-to-focus", isOn: Binding(
+                        get: { coordinator.settings.enabled },
+                        set: { value in
+                            coordinator.updateSettings {
+                                $0.enabled = value
+                                if value { $0.pausedUntil = nil }
+                            }
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .tint(GlassColors.accent(for: colorScheme))
+                    .accessibilityLabel("Enable hover-to-focus")
                 }
             }
         }
-        .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private var appIconView: some View {
+        if let icon = NSApp.applicationIconImage {
+            Image(nsImage: icon)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 44, height: 44)
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: GlassMetrics.radiusNested, style: .continuous)
+                    .fill(GlassColors.accent(for: colorScheme).opacity(0.14))
+                    .frame(width: 44, height: 44)
+                Image(systemName: "macwindow.on.rectangle")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(GlassColors.accent(for: colorScheme))
+            }
+        }
+    }
+
+    private var presetCard: some View {
+        SurfaceCard(
+            title: "Delay Preset",
+            trailing: {
+                if coordinator.settings.matchingPreset == nil {
+                    Label("Custom", systemImage: "slider.horizontal.3")
+                        .font(GlassMetrics.sectionEyebrowFont)
+                        .foregroundStyle(GlassColors.accent(for: colorScheme))
+                        .padding(.horizontal, GlassMetrics.spacingS)
+                        .padding(.vertical, 3)
+                        .background {
+                            Capsule(style: .continuous)
+                                .fill(
+                                    reduceTransparency
+                                        ? Color(nsColor: .windowBackgroundColor)
+                                        : GlassColors.accent(for: colorScheme).opacity(colorScheme == .dark ? 0.18 : 0.10)
+                                )
+                        }
+                }
+            }
+        ) {
+            HStack(spacing: GlassMetrics.spacingM) {
+                ForEach(DelayPreset.allCases) { preset in
+                    PresetOptionCard(
+                        preset: preset,
+                        isSelected: coordinator.settings.matchingPreset == preset,
+                        isHovered: uiState.hoveredPreset == preset,
+                        onHoverChanged: { hovering in
+                            if hovering {
+                                uiState.hoveredPreset = preset
+                            } else if uiState.hoveredPreset == preset {
+                                uiState.hoveredPreset = nil
+                            }
+                        }
+                    ) {
+                        coordinator.applyPreset(preset)
+                    }
+                }
+            }
+            .wfAnimation(.spring(response: 0.28, dampingFraction: 0.82), value: coordinator.settings.matchingPreset, reduceMotion: reduceMotion)
+        }
+    }
+
+    private var fineTuningCard: some View {
+        SurfaceCard(title: "Fine-Tuning") {
+            VStack(spacing: GlassMetrics.spacingL) {
+                LabeledSliderRow(
+                    title: "Hover delay",
+                    subtitle: "Wait before raising a window",
+                    value: Binding(
+                        get: { Double(coordinator.settings.hoverDelayMs) },
+                        set: { val in coordinator.updateSettings { $0.hoverDelayMs = Int(val.rounded()) } }
+                    ),
+                    in: 0...600,
+                    step: 10,
+                    formattedValue: "\(coordinator.settings.hoverDelayMs) ms"
+                )
+
+                Divider()
+                    .opacity(0.6)
+
+                LabeledSliderRow(
+                    title: "Movement threshold",
+                    subtitle: "Ignore small pointer jitter",
+                    value: Binding(
+                        get: { coordinator.settings.movementThresholdPoints },
+                        set: { val in coordinator.updateSettings { $0.movementThresholdPoints = (val * 2).rounded() / 2 } }
+                    ),
+                    in: 0...20,
+                    step: 0.5,
+                    formattedValue: String(format: "%.1f pt", coordinator.settings.movementThresholdPoints)
+                )
+            }
+        }
+    }
+
+    private var pauseAndStartupCard: some View {
+        SurfaceCard(title: "Pause & Startup") {
+            VStack(spacing: GlassMetrics.spacingM) {
+                HStack(spacing: GlassMetrics.spacingM) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Hold to pause")
+                            .font(GlassMetrics.rowLabelFont)
+                            .foregroundStyle(.primary)
+                        Text("Temporarily suspend switching while held")
+                            .font(GlassMetrics.rowSubtitleFont)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: GlassMetrics.spacingS)
+                    Picker("Hold to pause", selection: Binding(
+                        get: { coordinator.settings.pauseKey },
+                        set: { key in coordinator.updateSettings { $0.pauseKey = key } }
+                    )) {
+                        ForEach(PauseModifierKey.allCases) { key in
+                            Text(key.displayName).tag(key)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 150)
+                    .accessibilityLabel("Hold to pause")
+                }
+
+                Divider()
+                    .opacity(0.6)
+
+                HStack(spacing: GlassMetrics.spacingM) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Launch at login")
+                            .font(GlassMetrics.rowLabelFont)
+                            .foregroundStyle(.primary)
+                        Text("Start quietly in the menu bar when you sign in")
+                            .font(GlassMetrics.rowSubtitleFont)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: GlassMetrics.spacingS)
+                    Toggle("Launch at login", isOn: Binding(
+                        get: { coordinator.settings.launchAtLogin },
+                        set: { coordinator.setLaunchAtLogin($0) }
+                    ))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .tint(GlassColors.accent(for: colorScheme))
+                    .accessibilityLabel("Launch at login")
+                }
+            }
+        }
     }
 }
 
-// MARK: - Apps
+private struct PresetOptionCard: View {
+    let preset: DelayPreset
+    let isSelected: Bool
+    let isHovered: Bool
+    let onHoverChanged: (Bool) -> Void
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var shortSubtitle: String {
+        switch preset {
+        case .instant: return "Snappy switching"
+        case .balanced: return "Recommended"
+        case .calm: return "Extra protection"
+        }
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: GlassMetrics.radiusNested, style: .continuous)
+        let accent = GlassColors.accent(for: colorScheme)
+
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .center) {
+                    Text(preset.displayName)
+                        .font(GlassMetrics.rowLabelFont.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: GlassMetrics.spacingXS)
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(isSelected ? accent : .secondary.opacity(0.6))
+                        .accessibilityHidden(true)
+                }
+
+                Text("\(preset.delayMs) ms")
+                    .font(GlassMetrics.metricValueFont)
+                    .foregroundStyle(isSelected ? accent : .primary)
+
+                Text(shortSubtitle)
+                    .font(GlassMetrics.rowSubtitleFont)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(GlassMetrics.spacingM)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                if reduceTransparency {
+                    shape.fill(Color(nsColor: isSelected ? .selectedContentBackgroundColor : .windowBackgroundColor).opacity(isSelected ? 0.14 : 1.0))
+                } else {
+                    shape.fill(
+                        isSelected
+                            ? accent.opacity(colorScheme == .dark ? 0.16 : 0.09)
+                            : (isHovered
+                                ? (colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.04))
+                                : (colorScheme == .dark ? Color.white.opacity(0.04) : Color.black.opacity(0.025)))
+                    )
+                }
+            }
+            .overlay {
+                shape.strokeBorder(
+                    isSelected
+                        ? accent
+                        : GlassColors.cardBorder(for: colorScheme, increasedContrast: contrast == .increased),
+                    lineWidth: isSelected ? 1.5 : (contrast == .increased ? 1.0 : 0.75)
+                )
+            }
+            .shadow(
+                color: (isSelected && !reduceTransparency) ? GlassColors.accentGlow(for: colorScheme) : .clear,
+                radius: 8,
+                y: 2
+            )
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover(perform: onHoverChanged)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(preset.displayName), \(preset.delayMs) milliseconds, \(shortSubtitle)")
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+    }
+}
+
+// MARK: - Apps (refactored fully in Phase 3)
 
 private struct AppsSettingsTab: View {
     @Bindable var coordinator: AppCoordinator
@@ -277,58 +592,100 @@ private struct AppRuleRow: View {
 
 private struct GuardsSettingsTab: View {
     @Bindable var coordinator: AppCoordinator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Form {
-            Section("Safety Guards") {
-                Toggle("Typing guard", isOn: Binding(
-                    get: { coordinator.settings.typingGuardEnabled },
-                    set: { v in coordinator.updateSettings { $0.typingGuardEnabled = v } }
-                ))
-                HStack {
-                    Text("Quiet time after typing")
-                    Slider(
-                        value: Binding(
-                            get: { Double(coordinator.settings.typingQuietMs) },
-                            set: { v in coordinator.updateSettings { $0.typingQuietMs = Int(v.rounded()) } }
-                        ),
-                        in: 100...1500,
-                        step: 50
-                    )
-                    Text("\(coordinator.settings.typingQuietMs) ms")
-                        .monospacedDigit()
-                        .frame(width: 64, alignment: .trailing)
+        ScrollView {
+            VStack(alignment: .leading, spacing: GlassMetrics.spacingCardGap) {
+                SurfaceCard(title: "Safety Guards") {
+                    VStack(spacing: GlassMetrics.spacingM) {
+                        GuardRow(
+                            symbol: "keyboard",
+                            title: "Typing guard",
+                            subtitle: "Pause switching while you are actively typing (only timing is checked, never keystrokes).",
+                            isOn: Binding(
+                                get: { coordinator.settings.typingGuardEnabled },
+                                set: { v in coordinator.updateSettings { $0.typingGuardEnabled = v } }
+                            )
+                        )
+
+                        LabeledSliderRow(
+                            title: "Quiet time after typing",
+                            subtitle: "Delay before switching resumes",
+                            value: Binding(
+                                get: { Double(coordinator.settings.typingQuietMs) },
+                                set: { v in coordinator.updateSettings { $0.typingQuietMs = Int(v.rounded()) } }
+                            ),
+                            in: 100...1500,
+                            step: 50,
+                            formattedValue: "\(coordinator.settings.typingQuietMs) ms",
+                            disabled: !coordinator.settings.typingGuardEnabled
+                        )
+                        .padding(.leading, GlassMetrics.iconSquircleSize + GlassMetrics.spacingM)
+                        .opacity(coordinator.settings.typingGuardEnabled ? 1.0 : 0.55)
+                        .wfAnimation(.easeOut(duration: 0.16), value: coordinator.settings.typingGuardEnabled, reduceMotion: reduceMotion)
+
+                        Divider()
+                            .opacity(0.6)
+
+                        GuardRow(
+                            symbol: "menubar.rectangle",
+                            title: "Menus, dialogs, Spotlight, and Mission Control guard",
+                            subtitle: "Never switch while a menu, sheet, Spotlight, or Mission Control is open.",
+                            isOn: Binding(
+                                get: { coordinator.settings.menuGuardEnabled },
+                                set: { v in coordinator.updateSettings { $0.menuGuardEnabled = v } }
+                            )
+                        )
+
+                        Divider()
+                            .opacity(0.6)
+
+                        GuardRow(
+                            symbol: "hand.draw",
+                            title: "Drag guard",
+                            subtitle: "Never switch while a mouse button is held down.",
+                            isOn: Binding(
+                                get: { coordinator.settings.dragGuardEnabled },
+                                set: { v in coordinator.updateSettings { $0.dragGuardEnabled = v } }
+                            )
+                        )
+                    }
                 }
-                .disabled(!coordinator.settings.typingGuardEnabled)
 
-                Toggle("Menu, dialog, Spotlight, and Mission Control guard", isOn: Binding(
-                    get: { coordinator.settings.menuGuardEnabled },
-                    set: { v in coordinator.updateSettings { $0.menuGuardEnabled = v } }
-                ))
+                SurfaceCard(title: "Focus Etiquette") {
+                    VStack(spacing: GlassMetrics.spacingM) {
+                        GuardRow(
+                            symbol: "arrow.up.left.and.arrow.down.right",
+                            title: "Pause in full-screen apps",
+                            subtitle: "Stay out of the way when the frontmost app fills the display.",
+                            isOn: Binding(
+                                get: { coordinator.settings.pauseInFullScreen },
+                                set: { v in coordinator.updateSettings { $0.pauseInFullScreen = v } }
+                            )
+                        )
 
-                Toggle("Drag guard (no switch while mouse button is down)", isOn: Binding(
-                    get: { coordinator.settings.dragGuardEnabled },
-                    set: { v in coordinator.updateSettings { $0.dragGuardEnabled = v } }
-                ))
+                        Divider()
+                            .opacity(0.6)
+
+                        GuardRow(
+                            symbol: "command",
+                            title: "Respect keyboard switching (⌘-Tab)",
+                            subtitle: "Keep your keyboard-selected window frontmost until the pointer enters another window.",
+                            isOn: Binding(
+                                get: { coordinator.settings.respectKeyboardSwitching },
+                                set: { v in coordinator.updateSettings { $0.respectKeyboardSwitching = v } }
+                            )
+                        )
+                    }
+                }
             }
-
-            Section("Focus Etiquette") {
-                Toggle("Pause in full-screen apps", isOn: Binding(
-                    get: { coordinator.settings.pauseInFullScreen },
-                    set: { v in coordinator.updateSettings { $0.pauseInFullScreen = v } }
-                ))
-
-                Toggle("Respect keyboard switching (Cmd-Tab)", isOn: Binding(
-                    get: { coordinator.settings.respectKeyboardSwitching },
-                    set: { v in coordinator.updateSettings { $0.respectKeyboardSwitching = v } }
-                ))
-            }
+            .padding(GlassMetrics.spacingXL)
         }
-        .formStyle(.grouped)
     }
 }
 
-// MARK: - Inspector
+// MARK: - Inspector (refactored fully in Phase 3)
 
 private struct InspectorTab: View {
     @Bindable var coordinator: AppCoordinator
