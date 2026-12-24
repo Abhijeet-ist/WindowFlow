@@ -29,6 +29,8 @@ public final class AppCoordinator {
     private var pickerTimer: Timer?
     private var pauseExpiryTimer: DispatchSourceTimer?
     private var wakeObserver: NSObjectProtocol?
+    private var activationObserver: NSObjectProtocol?
+    private var accessibilityNotificationObserver: NSObjectProtocol?
 
     public init(settingsStore: SettingsStore = SettingsStore()) {
         self.settingsStore = settingsStore
@@ -38,15 +40,22 @@ public final class AppCoordinator {
 
         refreshFrontmostApp()
         configureCallbacks()
-        startPermissionWatcher()
-        observeSystemWake()
+        observeWorkspaceAndAccessibility()
+        syncPermissionWatcher()
         syncMonitoringState()
     }
 
     isolated deinit {
+        permissionTimer?.invalidate()
         pauseExpiryTimer?.cancel()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+        if let activationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
+        }
+        if let accessibilityNotificationObserver {
+            DistributedNotificationCenter.default().removeObserver(accessibilityNotificationObserver)
         }
     }
 
@@ -226,13 +235,19 @@ public final class AppCoordinator {
     }
 
     public func recheckAccessibility() {
-        let trusted = WindowService.isAccessibilityTrusted()
+        applyAccessibilityTrust(WindowService.isAccessibilityTrusted())
+    }
+
+    private func applyAccessibilityTrust(_ trusted: Bool) {
         if trusted != isAccessibilityTrusted {
             isAccessibilityTrusted = trusted
             if !trusted {
                 recordEntry(DecisionEntry(outcome: .skipped, reason: .accessibilityMissing))
             }
+            syncPermissionWatcher()
             syncMonitoringState()
+        } else {
+            syncPermissionWatcher()
         }
     }
 
@@ -290,23 +305,65 @@ public final class AppCoordinator {
         }
     }
 
-    private func startPermissionWatcher() {
-        permissionTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+    private func syncPermissionWatcher() {
+        if isAccessibilityTrusted {
+            permissionTimer?.invalidate()
+            permissionTimer = nil
+            return
+        }
+        guard permissionTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
                 self?.recheckAccessibility()
-                self?.refreshFrontmostApp()
             }
         }
+        timer.tolerance = 0.3
+        RunLoop.main.add(timer, forMode: .common)
+        permissionTimer = timer
     }
 
-    private func observeSystemWake() {
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+    private func observeWorkspaceAndAccessibility() {
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+
+        wakeObserver = workspaceCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.recheckAccessibility()
                 self?.syncMonitoringState()
+            }
+        }
+
+        // Always-on activation observer replaces 1.5s frontmost-app polling and
+        // immediately catches Accessibility changes when returning from System Settings.
+        activationObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let app {
+                    self.frontmostAppName = app.localizedName ?? "—"
+                    self.frontmostBundleID = app.bundleIdentifier
+                } else {
+                    self.refreshFrontmostApp()
+                }
+                self.recheckAccessibility()
+            }
+        }
+
+        // Supplementary hint only; never relied on alone.
+        accessibilityNotificationObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.accessibility.api"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.recheckAccessibility()
             }
         }
     }
@@ -423,6 +480,7 @@ public final class AppCoordinator {
 
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                self.applyAccessibilityTrust(captured.snapshot.accessibilityTrusted)
                 let result = self.engine.evaluate(
                     snapshot: captured.snapshot,
                     timestamp: timestamp,

@@ -143,6 +143,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     // MARK: - Dynamic Menu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        coordinator.recheckAccessibility()
         rebuildMenu()
     }
 
