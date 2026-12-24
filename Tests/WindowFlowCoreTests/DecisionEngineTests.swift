@@ -539,4 +539,141 @@ struct DecisionEngineTests {
         #expect(gate.consumeIfDue(nowNanoseconds: 450_000_000) == true)
         #expect(gate.consumeIfDue(nowNanoseconds: 460_000_000) == false)
     }
+
+    @Test("Staged evaluation (Local -> CG -> AX) produces identical decisions and reasons")
+    func stagedEvaluationMatchesFullEvaluate() {
+        let now = Date(timeIntervalSince1970: 5_000)
+        var settings = WindowFlowSettings(hoverDelayMs: 100, typingQuietMs: 500, pauseInFullScreen: true)
+        settings.upsertRule(AppRule(key: "com.apple.Safari", appName: "Safari", excluded: true))
+
+        struct Case {
+            let snapshot: EnvironmentSnapshot
+            let timestamp: TimeInterval
+            let moveAt: TimeInterval?
+            let expectedAction: EngineAction
+            let expectedReason: DecisionReason?
+        }
+
+        let cases: [Case] = [
+            Case(
+                snapshot: makeSnapshot(accessibilityTrusted: false),
+                timestamp: 10, moveAt: nil, expectedAction: .none, expectedReason: .accessibilityMissing
+            ),
+            Case(
+                snapshot: makeSnapshot(isPauseKeyHeld: true),
+                timestamp: 10, moveAt: nil, expectedAction: .none, expectedReason: .pauseKeyHeld
+            ),
+            Case(
+                snapshot: makeSnapshot(isMouseButtonDown: true),
+                timestamp: 10, moveAt: nil, expectedAction: .none, expectedReason: .dragInProgress
+            ),
+            Case(
+                snapshot: makeSnapshot(lastKeystrokeTime: 9.75),
+                timestamp: 10.0, moveAt: nil, expectedAction: .none, expectedReason: .typingGuardActive(remainingMs: 250)
+            ),
+            Case(
+                snapshot: makeSnapshot(isMissionControlActive: true),
+                timestamp: 10, moveAt: nil, expectedAction: .none, expectedReason: .missionControlActive
+            ),
+            Case(
+                snapshot: makeSnapshot(isSpotlightOpen: true),
+                timestamp: 10, moveAt: nil, expectedAction: .none, expectedReason: .spotlightOpen
+            ),
+            Case(
+                snapshot: makeSnapshot(isMenuOpen: true),
+                timestamp: 10, moveAt: nil, expectedAction: .none, expectedReason: .menuOpen
+            ),
+            Case(
+                snapshot: makeSnapshot(isDialogOpen: true),
+                timestamp: 10, moveAt: nil, expectedAction: .none, expectedReason: .dialogOpen
+            ),
+            Case(
+                snapshot: makeSnapshot(isFrontmostFullScreen: true),
+                timestamp: 10, moveAt: nil, expectedAction: .none, expectedReason: .fullScreenPaused
+            ),
+            Case(
+                snapshot: makeSnapshot(window: safari, frontmostPID: 202, frontmostAppName: "Terminal"),
+                timestamp: 10.1, moveAt: 10.0, expectedAction: .none, expectedReason: .appExcluded("Safari")
+            ),
+            Case(
+                snapshot: makeSnapshot(window: terminal, frontmostPID: 101, frontmostAppName: "Safari"),
+                timestamp: 10.1, moveAt: 10.0,
+                expectedAction: .performSwitch(target: terminal, configuredDelayMs: 100, timerFiredAt: 10.1),
+                expectedReason: nil
+            )
+        ]
+
+        for testCase in cases {
+            let fullEngine = DecisionEngine()
+            let stagedEngine = DecisionEngine()
+            if let moveAt = testCase.moveAt {
+                _ = fullEngine.handlePointerMoved(to: .init(x: 10, y: 10), timestamp: moveAt, settings: settings, now: now)
+                _ = stagedEngine.handlePointerMoved(to: .init(x: 10, y: 10), timestamp: moveAt, settings: settings, now: now)
+            }
+
+            let full = fullEngine.evaluate(snapshot: testCase.snapshot, timestamp: testCase.timestamp, settings: settings, now: now)
+
+            let stagedAction: EngineAction
+            let stagedEntry: DecisionEntry?
+            if let localEntry = stagedEngine.evaluateLocalStage(
+                accessibilityTrusted: testCase.snapshot.accessibilityTrusted,
+                isPauseKeyHeld: testCase.snapshot.isPauseKeyHeld,
+                isMouseButtonDown: testCase.snapshot.isMouseButtonDown,
+                lastKeystrokeTime: testCase.snapshot.lastKeystrokeTime,
+                timestamp: testCase.timestamp,
+                settings: settings,
+                now: now
+            ) {
+                stagedAction = .none
+                stagedEntry = localEntry
+            } else {
+                let cgResult = stagedEngine.evaluateCoreGraphicsStage(
+                    CoreGraphicsStageInput(
+                        windowUnderPointer: testCase.snapshot.windowUnderPointer,
+                        frontmostPID: testCase.snapshot.frontmostPID,
+                        frontmostAppName: testCase.snapshot.frontmostAppName,
+                        isMenuOpen: false,
+                        isSpotlightOpen: testCase.snapshot.isSpotlightOpen,
+                        isMissionControlActive: testCase.snapshot.isMissionControlActive
+                    ),
+                    timestamp: testCase.timestamp,
+                    settings: settings,
+                    now: now
+                )
+                switch cgResult {
+                case .blocked(let entry):
+                    stagedAction = .none
+                    stagedEntry = entry
+                case .wait(let afterMs, let entry):
+                    stagedAction = .scheduleTimer(afterMs: afterMs)
+                    stagedEntry = entry
+                case .continueToAccessibility(let target, let effectiveDelayMs, let rule):
+                    let ax = stagedEngine.evaluateAccessibilityStage(
+                        AccessibilityStageInput(
+                            isMenuOpen: testCase.snapshot.isMenuOpen,
+                            isDialogOpen: testCase.snapshot.isDialogOpen,
+                            isFrontmostFullScreen: testCase.snapshot.isFrontmostFullScreen,
+                            frontmostWindowKey: testCase.snapshot.frontmostWindowKey
+                        ),
+                        target: target,
+                        effectiveDelayMs: effectiveDelayMs,
+                        rule: rule,
+                        frontmostPID: testCase.snapshot.frontmostPID,
+                        frontmostAppName: testCase.snapshot.frontmostAppName,
+                        timestamp: testCase.timestamp,
+                        settings: settings,
+                        now: now
+                    )
+                    stagedAction = ax.action
+                    stagedEntry = ax.entry
+                }
+            }
+
+            #expect(full.action == testCase.expectedAction)
+            #expect(full.entry?.reason == testCase.expectedReason)
+            #expect(stagedAction == full.action)
+            #expect(stagedEntry?.outcome == full.entry?.outcome)
+            #expect(stagedEntry?.reason == full.entry?.reason)
+        }
+    }
 }
