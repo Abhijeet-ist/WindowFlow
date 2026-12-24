@@ -22,6 +22,7 @@ final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
     private let activeIcon: NSImage
     private let inactiveIcon: NSImage
     private let warningIcon: NSImage
+    private var lastRenderedIconState: AppCoordinator.StatusIconState?
 
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
@@ -96,7 +97,6 @@ final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
     }
 
     private func showMenu() {
-        rebuildMenu()
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
         // Detach immediately so future single/double clicks route back to our action handler
@@ -107,12 +107,8 @@ final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
 
     private func observeCoordinator() {
         withObservationTracking {
+            // Only track icon state; menu contents are rebuilt lazily in menuNeedsUpdate(_:).
             _ = coordinator.statusIconState
-            _ = coordinator.statusSummary
-            _ = coordinator.frontmostAppName
-            _ = coordinator.settings.enabled
-            _ = coordinator.settings.pausedUntil
-            _ = coordinator.isAccessibilityTrusted
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -124,7 +120,11 @@ final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
 
     private func updateIcon() {
         guard let button = statusItem.button else { return }
-        switch coordinator.statusIconState {
+        let state = coordinator.statusIconState
+        guard state != lastRenderedIconState else { return }
+        lastRenderedIconState = state
+
+        switch state {
         case .active:
             button.image = activeIcon
             button.appearsDisabled = false
