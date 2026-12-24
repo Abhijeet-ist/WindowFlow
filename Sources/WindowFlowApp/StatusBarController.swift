@@ -147,6 +147,12 @@ final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
         rebuildMenu()
     }
 
+    private func makeMenuSymbol(_ name: String, accessibilityDescription: String) -> NSImage? {
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: accessibilityDescription)
+        image?.isTemplate = true
+        return image
+    }
+
     private func rebuildMenu() {
         menu.removeAllItems()
 
@@ -160,6 +166,7 @@ final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
                 action: #selector(requestAccessibility),
                 keyEquivalent: ""
             )
+            grantItem.image = makeMenuSymbol("exclamationmark.triangle", accessibilityDescription: "Permission required")
             grantItem.target = self
             menu.addItem(grantItem)
             menu.addItem(.separator())
@@ -171,15 +178,18 @@ final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
             keyEquivalent: "o"
         )
         toggleItem.keyEquivalentModifierMask = [.command]
+        toggleItem.image = makeMenuSymbol("power", accessibilityDescription: "Toggle WindowFlow")
         toggleItem.target = self
         menu.addItem(toggleItem)
 
         if let pausedUntil = coordinator.settings.pausedUntil, pausedUntil > Date() {
             let resumeItem = NSMenuItem(title: "Resume Now", action: #selector(resumeNow), keyEquivalent: "")
+            resumeItem.image = makeMenuSymbol("play.circle", accessibilityDescription: "Resume")
             resumeItem.target = self
             menu.addItem(resumeItem)
         } else {
             let pauseItem = NSMenuItem(title: "Pause for 1 Hour", action: #selector(pauseForOneHour), keyEquivalent: "")
+            pauseItem.image = makeMenuSymbol("pause.circle", accessibilityDescription: "Pause for 1 hour")
             pauseItem.target = self
             menu.addItem(pauseItem)
         }
@@ -193,6 +203,10 @@ final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
                 action: #selector(toggleCurrentAppRule),
                 keyEquivalent: ""
             )
+            ruleItem.image = makeMenuSymbol(
+                isExcluded ? "eye" : "eye.slash",
+                accessibilityDescription: isExcluded ? "Allow app" : "Exclude app"
+            )
             ruleItem.target = self
             menu.addItem(ruleItem)
             menu.addItem(.separator())
@@ -204,6 +218,7 @@ final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
             keyEquivalent: ","
         )
         settingsItem.keyEquivalentModifierMask = [.command]
+        settingsItem.image = makeMenuSymbol("slider.horizontal.3", accessibilityDescription: "Settings")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
@@ -213,6 +228,7 @@ final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
                 action: #selector(openOnboarding),
                 keyEquivalent: ""
             )
+            onboardingItem.image = makeMenuSymbol("sparkles", accessibilityDescription: "Setup")
             onboardingItem.target = self
             menu.addItem(onboardingItem)
         }
@@ -258,17 +274,13 @@ final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
         if settingsWindow == nil {
             let hosting = NSHostingController(rootView: SettingsView(coordinator: coordinator))
             let window = NSWindow(contentViewController: hosting)
-            window.title = "WindowFlow Settings"
-            window.setContentSize(NSSize(width: 720, height: 500))
-            window.minSize = NSSize(width: 680, height: 460)
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            window.isReleasedWhenClosed = false
+            GlassWindowChrome.configureSettingsWindow(window)
             window.delegate = self
-            window.center()
             settingsWindow = window
         }
-        settingsWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if let settingsWindow {
+            GlassWindowChrome.activateAppAndShow(settingsWindow)
+        }
     }
 
     @objc func openOnboarding() {
@@ -279,16 +291,13 @@ final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
                 }
             )
             let window = NSWindow(contentViewController: hosting)
-            window.title = "Welcome to WindowFlow"
-            window.setContentSize(NSSize(width: 560, height: 470))
-            window.styleMask = [.titled, .closable, .miniaturizable]
-            window.isReleasedWhenClosed = false
+            GlassWindowChrome.configureOnboardingWindow(window)
             window.delegate = self
-            window.center()
             onboardingWindow = window
         }
-        onboardingWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if let onboardingWindow {
+            GlassWindowChrome.activateAppAndShow(onboardingWindow)
+        }
     }
 
     func windowWillClose(_ notification: Notification) {

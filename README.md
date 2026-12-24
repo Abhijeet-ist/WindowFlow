@@ -11,7 +11,7 @@ A lightweight, native menu bar utility built with Swift 6, SwiftUI, and AppKit t
 <p>
   <img src="https://img.shields.io/badge/macOS-14%2B%20(Sonoma%2B)-1e1b4b?style=flat-square&logo=apple&logoColor=white" alt="macOS 14+" />
   <img src="https://img.shields.io/badge/Swift-6.0-4f46e5?style=flat-square&logo=swift&logoColor=white" alt="Swift 6.0" />
-  <img src="https://img.shields.io/badge/version-0.1.0-7c3aed?style=flat-square" alt="Version 0.1.0" />
+  <img src="https://img.shields.io/badge/version-0.2.0-7c3aed?style=flat-square" alt="Version 0.2.0" />
   <img src="https://img.shields.io/badge/privacy-local--only-059669?style=flat-square" alt="Privacy: Local-Only" />
   <img src="https://img.shields.io/badge/APIs-public%20only-334155?style=flat-square" alt="Public APIs only" />
   <img src="https://img.shields.io/badge/license-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" />
@@ -127,7 +127,7 @@ All window inspection and raising runs on a dedicated background serial queue (`
 
 ## <img src="docs/images/icons/download.svg" width="22" height="22" align="absmiddle" alt="" /> 5. Download & Installation
 
-> **Current status:** WindowFlow is currently at **`v0.1.0`** and distributed from source — prebuilt GitHub Releases are not published yet.
+> **Current status:** WindowFlow is currently at **`v0.2.0`** — available as local release artifacts (`.dmg` / `.zip`) and from source.
 
 ### Quick Install into `/Applications`
 
@@ -259,7 +259,8 @@ Contributions, bug reports, and ideas are welcome!
 
 | Version | Planned Milestones |
 | :--- | :--- |
-| **`v0.1.0`** _(current)_ | Core 7-step decision engine, 3 safety guards, Cmd-Tab protection, per-app rules, Inspector, onboarding, `windowflow-probe`, and local release script |
+| **`v0.1.0`** | Core 7-step decision engine, 3 safety guards, Cmd-Tab protection, per-app rules, Inspector, onboarding, `windowflow-probe`, and local release script |
+| **`v0.2.0`** _(current)_ | Liquid Glass UI redesign: translucent Control-Center-style surfaces, sliding segmented tabs, glowing custom sliders with calibrated ruler grooves, unified fluid motion, redesigned Settings/Inspector/Apps/Onboarding, and menu bar SF Symbols |
 | **`v1.0`** | Real desktop screenshots, scripted reliability & latency benchmarks across Safari/Chrome/VS Code/Terminal/Electron/Java apps, multi-display/Spaces/Stage Manager validation, and tagged GitHub Releases |
 | **`v1.1`** | Window-level rules (match by title or role), switchable profiles (Coding / Design / Presenting), per-display settings & optional mouse warping |
 | **`v2.0`** | Adaptive delay suggestions (when you frequently switch straight back), global shortcuts, and CLI automation |
