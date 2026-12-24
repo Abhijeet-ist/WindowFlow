@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest an improvement or new capability for WindowFlow.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [Roadmap](https://github.com/Abhijeet-ist/WindowFlow/blob/main/ROADMAP.md) (including intentional non-goals) before filing.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe your workflow and the friction you hit today.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How would you like WindowFlow to behave?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)

@@ -1,0 +1,63 @@
+name: Bug report
+description: Report a crash, UI glitch, permission issue, or unexpected behavior.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For accidental or missed hover switches, use the **Accidental / Missed Switch** template instead.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Settings -> ...
+        2. Move pointer to ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: WindowFlow version
+      placeholder: "e.g. v0.2.0"
+    validations:
+      required: true
+
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version & chip
+      placeholder: "e.g. macOS 27.2 (M4) or macOS 14.7 (Intel)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: inspector
+    attributes:
+      label: Inspector report (optional)
+      description: Paste the output of **Settings → Inspector → Copy Report** if relevant. Review before submitting if window titles are sensitive.
+      render: text
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots (optional)
+      description: Drag and drop Light/Dark screenshots if this is a visual issue.

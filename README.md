@@ -18,13 +18,14 @@ A lightweight, native menu bar utility built with Swift 6, SwiftUI, and AppKit t
 </p>
 
 <p>
+  <a href="https://abhijeet-ist.github.io/WindowFlow/">Homepage</a> ·
   <a href="#2-screenshots--application-preview">Preview</a> ·
   <a href="#3-main-features">Features</a> ·
   <a href="#5-download--installation">Install</a> ·
-  <a href="#6-accessibility-permission">Permissions</a> ·
-  <a href="#7-privacy--security">Privacy</a> ·
-  <a href="#8-building-from-source">Build</a> ·
-  <a href="#10-roadmap--known-limitations">Roadmap</a>
+  <a href="PRIVACY.md">Privacy</a> ·
+  <a href="ROADMAP.md">Roadmap</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
 </div>
@@ -90,8 +91,9 @@ Most hover-to-focus tools switch windows the moment your cursor brushes past the
 | **Cmd-Tab Protection** | Respects keyboard app switches and won't pull focus back until your pointer enters another window. |
 | **Full-Screen Pause** | Optionally pauses hover switching whenever the frontmost app is full screen (enabled by default). |
 | **Hold-to-Pause Modifier** | Hold a configurable modifier key (`Option ⌥` by default, or `Control`, `Shift`, `Command`, or `None`) to temporarily suppress switching. |
-| **Per-App Rules** | Exclude apps or assign custom per-app hover delays (`0–1000 ms`) — add rules in seconds via **Pick App by Pointing** or the menu bar. |
-| **Why-Didn't-It-Switch Inspector** | Live filterable log (Switched / Skipped / Waiting / Failed) with P95 added latency metrics and a one-click **Copy Report** button. |
+| **Liquid Glass UI (`v0.2.0`)** | Adaptive Light/Dark translucent Control-Center-style UI with sliding capsule tabs (`Cmd-1`–`Cmd-4`), glowing custom sliders with calibrated ruler grooves, and full Reduce Transparency / Reduce Motion / Increase Contrast support. |
+| **Per-App Rules** | Exclude apps or assign custom per-app hover delays (`0–1000 ms`) — search by name or bundle ID, add rules in seconds via **Pick App by Pointing** or the menu bar, with cached app icons. |
+| **Why-Didn't-It-Switch Inspector** | Live filterable log (Switched / Skipped / Waiting / Failed) with always-visible KPI tiles, P95 added latency metrics, and a one-click **Copy Report** button. |
 | **Menu Bar Controls** | Pause for 1 hour, toggle on/off, quick-exclude the active app, and optional **Launch at Login** via `SMAppService`. |
 
 ### Built-In Delay Presets
@@ -127,9 +129,24 @@ All window inspection and raising runs on a dedicated background serial queue (`
 
 ## <img src="docs/images/icons/download.svg" width="22" height="22" align="absmiddle" alt="" /> 5. Download & Installation
 
-> **Current status:** WindowFlow is currently at **`v0.2.0`** — available as local release artifacts (`.dmg` / `.zip`) and from source.
+> **Latest release:** [**WindowFlow v0.2.0 — Liquid Glass Edition**](https://github.com/Abhijeet-ist/WindowFlow/releases/tag/v0.2.0) · [Project Homepage](https://abhijeet-ist.github.io/WindowFlow/) · [All Releases](https://github.com/Abhijeet-ist/WindowFlow/releases)
 
-### Quick Install into `/Applications`
+### Option A: Download Prebuilt Release (Apple Silicon)
+
+1. Download **`WindowFlow-0.2.0-arm64.dmg`** (or `.zip`) from the [v0.2.0 release page](https://github.com/Abhijeet-ist/WindowFlow/releases/tag/v0.2.0).
+2. Drag **WindowFlow.app** into `/Applications` and launch it.
+3. Because builds are ad-hoc signed, if macOS Gatekeeper warns on first launch, open **System Settings → Privacy & Security → Open Anyway** or run:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/WindowFlow.app
+   ```
+4. Download `SHA256SUMS.txt` from the release and verify the artifact you chose:
+   ```bash
+   artifact="WindowFlow-0.2.0-arm64.dmg" # use .zip if you downloaded the ZIP
+   curl -LO https://github.com/Abhijeet-ist/WindowFlow/releases/download/v0.2.0/SHA256SUMS.txt
+   grep "$artifact" SHA256SUMS.txt | shasum -a 256 -c -
+   ```
+
+### Option B: Quick Install from Source into `/Applications`
 
 Clone the repository and run the release script:
 
@@ -180,7 +197,7 @@ If permission is later revoked, WindowFlow stops monitoring on the next app swit
 
 ## <img src="docs/images/icons/shield.svg" width="22" height="22" align="absmiddle" alt="" /> 7. Privacy & Security
 
-WindowFlow is designed to stay completely local to your Mac:
+WindowFlow is designed to stay completely local to your Mac. See **[PRIVACY.md](PRIVACY.md)** for the full data-source table and removal guide.
 
 - **No keystroke recording** — When the typing guard is enabled, `InputMonitor` registers a global `.keyDown` monitor strictly to store the **timestamp** of your last keypress (unregistered whenever the typing guard is turned off). Mouse button and pause modifier state are queried live without background monitors. Key characters and clipboard contents are never read, stored, or logged.
 - **No analytics, telemetry, or network calls** — Nothing leaves your Mac. WindowFlow contains no networking layer or tracking SDKs.
@@ -240,30 +257,32 @@ open dist/WindowFlow.app
 
 ---
 
-## <img src="docs/images/icons/contribute.svg" width="22" height="22" align="absmiddle" alt="" /> 9. Contributing Guidelines
+## <img src="docs/images/icons/contribute.svg" width="22" height="22" align="absmiddle" alt="" /> 9. Contributing & Reporting Issues
 
-Contributions, bug reports, and ideas are welcome!
+Contributions, bug reports, and ideas are welcome! Read **[CONTRIBUTING.md](CONTRIBUTING.md)** for setup, architectural rules, commit style, and the release checklist.
 
-1. **Fork & branch** from `main` using a descriptive name (e.g. `feat/window-rules`, `fix/popup-guard`, `docs/readme-screenshots`).
-2. **Keep `WindowFlowCore` pure** — Avoid importing AppKit, SwiftUI, ApplicationServices, or CoreGraphics into `Sources/WindowFlowCore/` so the decision engine stays 100% unit-testable.
-3. **Add tests for behavior changes** — Update or add cases in `Tests/WindowFlowCoreTests/` and verify `swift test` passes.
-4. **Stay on public APIs** — Do not introduce private macOS frameworks or undocumented SPIs.
-5. **Use Conventional Commits** — e.g. `feat:`, `fix:`, `docs:`, `test:`, `refactor:`.
-6. **Reporting accidental switches** — Open an issue and paste the output of **Settings → Inspector → Copy Report**, along with your macOS version and the target app name.
+- **[Accidental / Missed Switch Report](https://github.com/Abhijeet-ist/WindowFlow/issues/new?template=accidental_switch.yml)** — Paste **Settings → Inspector → Copy Report** so we can diagnose it quickly.
+- **[Bug Report](https://github.com/Abhijeet-ist/WindowFlow/issues/new?template=bug_report.yml)** — Crashes, UI glitches, or permission issues.
+- **[Feature Request](https://github.com/Abhijeet-ist/WindowFlow/issues/new?template=feature_request.yml)** — Ideas and workflow improvements.
+- **[Security Policy](.github/SECURITY.md)** — Private reporting for security or privacy concerns.
 
 ---
 
-## <img src="docs/images/icons/roadmap.svg" width="22" height="22" align="absmiddle" alt="" /> 10. Roadmap & Known Limitations
+## <img src="docs/images/icons/roadmap.svg" width="22" height="22" align="absmiddle" alt="" /> 10. Roadmap, Changelog & Known Limitations
 
-### Roadmap
+- **[Full Roadmap → `ROADMAP.md`](ROADMAP.md)**
+- **[Full Changelog → `CHANGELOG.md`](CHANGELOG.md)**
+- **[Privacy & Accessibility Policy → `PRIVACY.md`](PRIVACY.md)**
 
-| Version | Planned Milestones |
-| :--- | :--- |
-| **`v0.1.0`** | Core 7-step decision engine, 3 safety guards, Cmd-Tab protection, per-app rules, Inspector, onboarding, `windowflow-probe`, and local release script |
-| **`v0.2.0`** _(current)_ | Liquid Glass UI redesign: translucent Control-Center-style surfaces, sliding segmented tabs, glowing custom sliders with calibrated ruler grooves, unified fluid motion, redesigned Settings/Inspector/Apps/Onboarding, and menu bar SF Symbols |
-| **`v1.0`** | Real desktop screenshots, scripted reliability & latency benchmarks across Safari/Chrome/VS Code/Terminal/Electron/Java apps, multi-display/Spaces/Stage Manager validation, and tagged GitHub Releases |
-| **`v1.1`** | Window-level rules (match by title or role), switchable profiles (Coding / Design / Presenting), per-display settings & optional mouse warping |
-| **`v2.0`** | Adaptive delay suggestions (when you frequently switch straight back), global shortcuts, and CLI automation |
+### Summary Roadmap
+
+| Version | Status | Highlights |
+| :--- | :--- | :--- |
+| **`v0.1.0`** | Shipped | Core 7-step decision engine, 3 safety guards, Cmd-Tab protection, per-app rules, Inspector, onboarding, `windowflow-probe` |
+| **`v0.2.0`** | Latest | Liquid Glass UI redesign, sliding tabs, glowing calibrated sliders, Apps search & icons, KPI Inspector, first-launch Onboarding |
+| **`v0.3.0`** | Planned | Live desktop screenshots, cross-app benchmarks, CI workflow, and distribution polish |
+| **`v1.0.0`** | Planned | Public stable milestone with validated reliability & latency targets |
+| **`v1.1` / `v2.0`** | Future | Window-level rules, profiles, per-display config, adaptive delay nudges, global shortcuts, CLI |
 
 ### Known Limitations & Intentional Non-Goals
 

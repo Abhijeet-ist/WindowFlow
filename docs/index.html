@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WindowFlow — Hover-to-Focus for macOS</title>
+  <meta name="description" content="A lightweight, privacy-first native Swift menu bar utility for macOS 14+ that raises and focuses the window under your pointer without accidental switches." />
+  <link rel="icon" type="image/png" href="images/app-icon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <nav class="nav" aria-label="Primary">
+    <a class="brand" href="#">
+      <img src="images/app-icon.png" alt="WindowFlow icon" />
+      <span>WindowFlow</span>
+    </a>
+    <div class="nav-links">
+      <a href="#preview">Preview</a>
+      <a href="#features">Features</a>
+      <a href="#install">Install</a>
+      <a href="#privacy">Privacy</a>
+      <a href="https://github.com/Abhijeet-ist/WindowFlow/blob/main/ROADMAP.md">Roadmap</a>
+      <a href="https://github.com/Abhijeet-ist/WindowFlow/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/Abhijeet-ist/WindowFlow">GitHub</a>
+    </div>
+  </nav>
+
+  <main class="container">
+    <section class="hero">
+      <img class="hero-icon" src="images/app-icon.png" alt="WindowFlow app icon" />
+      <div class="eyebrow">v0.2.0 · Liquid Glass Edition · macOS 14+</div>
+      <h1>Hover-to-focus for macOS, without accidental switches.</h1>
+      <p class="lead">
+        A lightweight, native Swift 6 menu bar app that raises the window under your pointer only when you mean it — protected by typing, menu, drag, and ⌘-Tab guards.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/Abhijeet-ist/WindowFlow/releases/download/v0.2.0/WindowFlow-0.2.0-arm64.dmg">
+          Download v0.2.0 (.dmg)
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/Abhijeet-ist/WindowFlow/releases/tag/v0.2.0">
+          Release Notes
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/Abhijeet-ist/WindowFlow">
+          View Source on GitHub
+        </a>
+      </div>
+      <div class="meta-row">
+        <span>Apple Silicon (arm64)</span>
+        <span>·</span>
+        <span>100% On-Device</span>
+        <span>·</span>
+        <span>Public APIs Only</span>
+        <span>·</span>
+        <span>GPL-3.0 Licensed</span>
+      </div>
+    </section>
+
+    <section id="preview" class="section">
+      <div class="section-header">
+        <h2>Calm, transparent, and self-explaining</h2>
+        <p>Stylized Liquid Glass concept previews inspired by WindowFlow's native SwiftUI views and menu bar template icons.</p>
+      </div>
+
+      <div class="glass-card preview-main">
+        <img src="images/preview-overview.jpg" alt="WindowFlow hover-to-focus overview" />
+      </div>
+
+      <div class="preview-grid">
+        <div class="glass-card preview-card">
+          <img src="images/preview-settings-inspector.jpg" alt="WindowFlow Settings and Inspector preview" />
+          <div class="preview-caption">Settings &amp; live Why-Didn't-It-Switch Inspector</div>
+        </div>
+        <div class="glass-card preview-card">
+          <img src="images/preview-onboarding.jpg" alt="WindowFlow 3-step onboarding preview" />
+          <div class="preview-caption">3-step Onboarding with hover Preview &amp; delay presets</div>
+        </div>
+      </div>
+
+      <div class="glass-card preview-main" style="margin-top: 18px;">
+        <img src="images/architecture-flow.jpg" alt="WindowFlow 7-step decision engine flow diagram" />
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="section-header">
+        <h2>Built to stay out of your way</h2>
+        <p>Every pointer move passes through a staged, deterministic 7-step decision engine before raising a window.</p>
+      </div>
+
+      <div class="grid-3">
+        <div class="glass-card feature-card">
+          <h3>Three Safety Guards</h3>
+          <p>Automatically pauses switching while typing (timestamp-only), dragging, or interacting with menus, dialogs, Spotlight, and Mission Control.</p>
+        </div>
+        <div class="glass-card feature-card">
+          <h3>⌘-Tab &amp; Full-Screen Etiquette</h3>
+          <p>Respects keyboard app switches until your pointer enters another window, and pauses in full-screen apps by default.</p>
+        </div>
+        <div class="glass-card feature-card">
+          <h3>Liquid Glass UI (v0.2.0)</h3>
+          <p>Sliding capsule navigation, translucent Control-Center-style surfaces, glowing sliders with calibrated ruler grooves, and full Reduce Transparency / Motion support.</p>
+        </div>
+        <div class="glass-card feature-card">
+          <h3>Per-App Rules</h3>
+          <p>Exclude apps or set custom hover delays (0–1000 ms). Add rules in seconds via Pick App by Pointing or search by bundle ID.</p>
+        </div>
+        <div class="glass-card feature-card">
+          <h3>Live Inspector</h3>
+          <p>Explains every switched, skipped, waiting, and failed decision with P95 added latency metrics and one-click Copy Report.</p>
+        </div>
+        <div class="glass-card feature-card">
+          <h3>Tiny Native Footprint</h3>
+          <p>Menu bar accessory app with no Dock icon, zero third-party dependencies, 0.0% idle CPU, and ~14 MB launch footprint.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" class="section">
+      <div class="section-header">
+        <h2>Install in under a minute</h2>
+        <p>Download the prebuilt Apple Silicon disk image or build straight from source with Swift 6.</p>
+      </div>
+
+      <div class="grid-3">
+        <div class="glass-card feature-card">
+          <div class="step-num">1</div>
+          <h3>Download &amp; Move</h3>
+          <p>Download <strong>WindowFlow-0.2.0-arm64.dmg</strong> from GitHub Releases and drag <strong>WindowFlow.app</strong> into <code>/Applications</code>.</p>
+        </div>
+        <div class="glass-card feature-card">
+          <div class="step-num">2</div>
+          <h3>First Launch (Ad-Hoc Signed)</h3>
+          <p>If Gatekeeper blocks the first launch, click <em>Open Anyway</em> in Privacy &amp; Security or run:</p>
+          <pre class="code-block">xattr -dr com.apple.quarantine /Applications/WindowFlow.app</pre>
+        </div>
+        <div class="glass-card feature-card">
+          <div class="step-num">3</div>
+          <h3>Grant Accessibility</h3>
+          <p>Enable <strong>WindowFlow</strong> under <em>System Settings → Privacy &amp; Security → Accessibility</em>. Monitoring starts automatically.</p>
+        </div>
+      </div>
+
+      <div class="glass-card" style="margin-top: 16px;">
+        <strong>Prefer building from source?</strong>
+        <pre class="code-block">git clone https://github.com/Abhijeet-ist/WindowFlow.git &amp;&amp; cd WindowFlow &amp;&amp; ./scripts/release.sh --release</pre>
+      </div>
+    </section>
+
+    <section id="privacy" class="section">
+      <div class="grid-2">
+        <div class="glass-card feature-card">
+          <span class="badge-green">100% On-Device</span>
+          <h3>Privacy First, Verifiable in Source</h3>
+          <p>WindowFlow makes zero network requests, contains no analytics or crash reporting, and never reads keystroke characters or clipboard contents. The typing guard stores only the monotonic timestamp of your last keypress in memory.</p>
+          <p style="margin-top: 12px;"><a href="https://github.com/Abhijeet-ist/WindowFlow/blob/main/PRIVACY.md">Read the full Privacy &amp; Accessibility Policy →</a></p>
+        </div>
+        <div class="glass-card feature-card">
+          <span class="badge-green">Public APIs Only</span>
+          <h3>Open Source &amp; Community Driven</h3>
+          <p>Built exclusively with AppKit, SwiftUI, CoreGraphics, Accessibility (<code>AXUIElement</code>), and <code>SMAppService</code>. Licensed under GNU GPL v3.0.</p>
+          <p style="margin-top: 12px;">
+            <a href="https://github.com/Abhijeet-ist/WindowFlow/blob/main/CONTRIBUTING.md">Contributing Guide</a> ·
+            <a href="https://github.com/Abhijeet-ist/WindowFlow/issues/new/choose">Report an Issue</a> ·
+            <a href="https://github.com/Abhijeet-ist/WindowFlow/releases">All Releases</a>
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>© 2026 WindowFlow · GNU GPL v3.0</span>
+      <div class="footer-links">
+        <a href="https://github.com/Abhijeet-ist/WindowFlow">GitHub</a>
+        <a href="https://github.com/Abhijeet-ist/WindowFlow/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/Abhijeet-ist/WindowFlow/blob/main/ROADMAP.md">Roadmap</a>
+        <a href="https://github.com/Abhijeet-ist/WindowFlow/blob/main/PRIVACY.md">Privacy</a>
+        <a href="https://github.com/Abhijeet-ist/WindowFlow/blob/main/CONTRIBUTING.md">Contributing</a>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>
