@@ -22,7 +22,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMinimalMainMenu()
-        statusBarController = StatusBarController(coordinator: coordinator)
+        let controller = StatusBarController(coordinator: coordinator)
+        statusBarController = controller
+        if !coordinator.settings.hasCompletedOnboarding {
+            controller.openOnboarding()
+        }
     }
 
     /// Provides standard menu-bar shortcuts (`Cmd-W`, `Cmd-X/C/V/A`, `Cmd-Q`) for the

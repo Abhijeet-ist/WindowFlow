@@ -275,16 +275,13 @@ final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
                 }
             )
             let window = NSWindow(contentViewController: hosting)
-            window.title = "Welcome to WindowFlow"
-            window.setContentSize(NSSize(width: 560, height: 470))
-            window.styleMask = [.titled, .closable, .miniaturizable]
-            window.isReleasedWhenClosed = false
+            GlassWindowChrome.configureOnboardingWindow(window)
             window.delegate = self
-            window.center()
             onboardingWindow = window
         }
-        onboardingWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if let onboardingWindow {
+            GlassWindowChrome.activateAppAndShow(onboardingWindow)
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
