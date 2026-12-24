@@ -599,19 +599,31 @@ public final class WindowService: @unchecked Sendable {
 
         let wasSameAppFrontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
 
-        guard let axWin = cachedAXWindow ?? resolveAXWindow(
-            pid: target.pid,
-            bounds: targetBounds,
-            title: target.windowTitle,
-            point: nil
-        ) else {
-            return .raiseFailed(detail: "Target AX window could not be uniquely matched")
+        var lookupDetail: String?
+        let axWin: AXUIElement
+        if let cachedAXWindow {
+            axWin = cachedAXWindow
+        } else {
+            let lookup = resolveAXWindowDetailed(
+                pid: target.pid,
+                bounds: targetBounds,
+                title: target.windowTitle,
+                point: nil
+            )
+            guard let resolved = lookup.element else {
+                lookupDetail = lookup.failureDetail ?? "Target AX window could not be uniquely matched"
+                return .raiseFailed(detail: lookupDetail!)
+            }
+            axWin = resolved
         }
 
         AXUIElementSetMessagingTimeout(axWin, axTimeoutSeconds)
         let raiseError = AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
+        if raiseError == .invalidUIElement {
+            return .targetGone
+        }
         // Also make it main window when supported so multi-window apps focus the right one
-        AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
+        let mainError = AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
 
         // Only call app.activate() when switching from another app; calling it when the app
         // is already frontmost is unnecessary and can disturb window z-order.
@@ -640,12 +652,13 @@ public final class WindowService: @unchecked Sendable {
             return .confirmed(actualFrontApp: actualFront?.localizedName)
         }
 
+        let axDetail = "AXRaise=\(Self.describeAXError(raiseError)), kAXMain=\(Self.describeAXError(mainError))"
         if actualFront?.processIdentifier == target.pid && wasSameAppFrontmost {
-            return .raiseFailed(detail: "Target window did not become focused (AXError \(raiseError.rawValue))")
+            return .raiseFailed(detail: "Target window did not become focused (\(axDetail))")
         }
 
         if !activated && raiseError != .success {
-            return .raiseFailed(detail: "AXError \(raiseError.rawValue) and activate() returned false")
+            return .raiseFailed(detail: "\(axDetail), activate() returned false")
         }
 
         return .notConfirmed(actualFrontApp: actualFront?.localizedName)
@@ -781,10 +794,25 @@ public final class WindowService: @unchecked Sendable {
         title: String?,
         point: CGPoint?
     ) -> AXUIElement? {
+        resolveAXWindowDetailed(pid: pid, bounds: bounds, title: title, point: point).element
+    }
+
+    private func resolveAXWindowDetailed(
+        pid: Int32,
+        bounds: WindowBounds?,
+        title: String?,
+        point: CGPoint?
+    ) -> (element: AXUIElement?, failureDetail: String?) {
+        var hitErrorDetail: String?
         if let point {
             var hit: AXUIElement?
-            if AXUIElementCopyElementAtPosition(systemWideElement, Float(point.x), Float(point.y), &hit) == .success,
-               let element = hit {
+            let hitError = AXUIElementCopyElementAtPosition(systemWideElement, Float(point.x), Float(point.y), &hit)
+            if hitError == .apiDisabled {
+                return (nil, "AXElementAtPosition=\(Self.describeAXError(hitError))")
+            }
+            if hitError != .success {
+                hitErrorDetail = "AXElementAtPosition=\(Self.describeAXError(hitError))"
+            } else if let element = hit {
                 AXUIElementSetMessagingTimeout(element, axTimeoutSeconds)
                 let candidate: AXUIElement?
                 if let win = copyAXElement(element, attribute: kAXWindowAttribute as CFString) {
@@ -802,10 +830,10 @@ public final class WindowService: @unchecked Sendable {
                         let pointer = PointerPoint(x: Double(point.x), y: Double(point.y))
                         if let axBounds = copyAXWindowBounds(candidate) {
                             if axBounds.contains(pointer, tolerance: 4.0) {
-                                return candidate
+                                return (candidate, nil)
                             }
                         } else {
-                            return candidate
+                            return (candidate, nil)
                         }
                     }
                 }
@@ -816,9 +844,14 @@ public final class WindowService: @unchecked Sendable {
         AXUIElementSetMessagingTimeout(appElement, axTimeoutSeconds)
 
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &value) == .success,
-              let windows = value as? [AXUIElement], !windows.isEmpty else {
-            return nil
+        let windowsError = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &value)
+        guard windowsError == .success else {
+            let detail = "kAXWindows=\(Self.describeAXError(windowsError))"
+            return (nil, hitErrorDetail.map { "\($0); \(detail)" } ?? detail)
+        }
+        guard let windows = value as? [AXUIElement], !windows.isEmpty else {
+            let detail = "app exposed no AX windows"
+            return (nil, hitErrorDetail.map { "\($0); \(detail)" } ?? detail)
         }
 
         var candidates: [WindowMatchCandidate] = []
@@ -835,9 +868,34 @@ public final class WindowService: @unchecked Sendable {
 
         let query = WindowMatchQuery(pid: pid, bounds: bounds, title: title)
         guard let matchedIndex = WindowMatcher.bestMatchIndex(query: query, candidates: candidates) else {
-            return nil
+            let detail = "ambiguous AX window match (\(windows.count) candidates)"
+            return (nil, hitErrorDetail.map { "\($0); \(detail)" } ?? detail)
         }
-        return windows[matchedIndex]
+        return (windows[matchedIndex], nil)
+    }
+
+    private static func describeAXError(_ error: AXError) -> String {
+        let name: String
+        switch error {
+        case .success: name = "success"
+        case .failure: name = "failure"
+        case .illegalArgument: name = "illegalArgument"
+        case .invalidUIElement: name = "invalidUIElement"
+        case .invalidUIElementObserver: name = "invalidUIElementObserver"
+        case .cannotComplete: name = "cannotComplete"
+        case .attributeUnsupported: name = "attributeUnsupported"
+        case .actionUnsupported: name = "actionUnsupported"
+        case .notificationUnsupported: name = "notificationUnsupported"
+        case .notImplemented: name = "notImplemented"
+        case .notificationAlreadyRegistered: name = "notificationAlreadyRegistered"
+        case .notificationNotRegistered: name = "notificationNotRegistered"
+        case .apiDisabled: name = "apiDisabled"
+        case .noValue: name = "noValue"
+        case .parameterizedAttributeUnsupported: name = "parameterizedAttributeUnsupported"
+        case .notEnoughPrecision: name = "notEnoughPrecision"
+        @unknown default: name = "unknown"
+        }
+        return "\(name) (\(error.rawValue))"
     }
 
     private func copyAXWindowBounds(_ element: AXUIElement) -> WindowBounds? {
