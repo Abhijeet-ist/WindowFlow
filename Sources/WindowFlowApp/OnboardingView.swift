@@ -8,6 +8,7 @@ import WindowFlowMac
 @Observable
 final class OnboardingUIState {
     var step = 0
+    var stepForward = true
     var activePracticeCard = 0
     var pendingPracticeCard: Int?
     var practiceSwitchCount = 0
@@ -52,14 +53,26 @@ struct OnboardingView: View {
                         presetStep
                     }
                 }
+                .id(uiState.step)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .wfAnimation(.easeOut(duration: 0.2), value: uiState.step, reduceMotion: reduceMotion)
+                .transition(stepTransition)
+                .clipped()
 
                 bottomBar
             }
             .padding(.horizontal, GlassMetrics.spacingXXL)
             .padding(.bottom, GlassMetrics.spacingXL)
         }
+    }
+
+    private var stepTransition: AnyTransition {
+        if reduceMotion {
+            return .identity
+        }
+        return .asymmetric(
+            insertion: .move(edge: uiState.stepForward ? .trailing : .leading).combined(with: .opacity),
+            removal: .move(edge: uiState.stepForward ? .leading : .trailing).combined(with: .opacity)
+        )
     }
 
     // MARK: - Header & Footer
@@ -105,6 +118,7 @@ struct OnboardingView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Step \(uiState.step + 1) of 3")
+            .wfAnimation(GlassMotion.stepFlow, value: uiState.step, reduceMotion: reduceMotion)
 
             Spacer()
 
@@ -120,14 +134,28 @@ struct OnboardingView: View {
         HStack {
             if uiState.step > 0 {
                 Button("Back") {
-                    uiState.step -= 1
+                    uiState.stepForward = false
+                    if reduceMotion {
+                        uiState.step -= 1
+                    } else {
+                        withAnimation(GlassMotion.stepFlow) {
+                            uiState.step -= 1
+                        }
+                    }
                 }
                 .wfGlassButtonStyle(prominent: false)
             }
             Spacer()
             if uiState.step < 2 {
                 Button("Continue") {
-                    uiState.step += 1
+                    uiState.stepForward = true
+                    if reduceMotion {
+                        uiState.step += 1
+                    } else {
+                        withAnimation(GlassMotion.stepFlow) {
+                            uiState.step += 1
+                        }
+                    }
                 }
                 .wfGlassButtonStyle(prominent: true)
             } else {
@@ -280,7 +308,8 @@ struct OnboardingView: View {
                     .zIndex(uiState.activePracticeCard == 1 ? 2 : 1)
                 }
                 .frame(maxWidth: .infinity, minHeight: 204)
-                .wfAnimation(.spring(response: 0.30, dampingFraction: 0.80), value: uiState.activePracticeCard, reduceMotion: reduceMotion)
+                .wfAnimation(GlassMotion.stepFlow, value: uiState.activePracticeCard, reduceMotion: reduceMotion)
+                .wfAnimation(GlassMotion.stateToggle, value: uiState.pendingPracticeCard, reduceMotion: reduceMotion)
 
                 HStack {
                     Text("Leaving a window cancels the switch before it triggers.")
@@ -342,7 +371,7 @@ struct OnboardingView: View {
                         }
                     }
                 }
-                .wfAnimation(.spring(response: 0.28, dampingFraction: 0.82), value: coordinator.settings.matchingPreset, reduceMotion: reduceMotion)
+                .wfAnimation(GlassMotion.stateToggle, value: coordinator.settings.matchingPreset, reduceMotion: reduceMotion)
             }
         }
     }
@@ -389,6 +418,7 @@ private struct PracticeWindowCard: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -484,6 +514,7 @@ private struct OnboardingPresetCard: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -535,6 +566,9 @@ private struct OnboardingPresetCard: View {
                 radius: 8,
                 y: 2
             )
+            .scaleEffect(isHovered && !reduceMotion ? 1.012 : 1.0)
+            .wfAnimation(GlassMotion.cardHover, value: isHovered, reduceMotion: reduceMotion)
+            .wfAnimation(GlassMotion.stateToggle, value: isSelected, reduceMotion: reduceMotion)
             .contentShape(shape)
         }
         .buttonStyle(.plain)

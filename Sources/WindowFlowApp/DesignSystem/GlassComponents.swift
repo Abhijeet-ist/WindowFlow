@@ -27,7 +27,7 @@ struct LiquidGlassSegmentedTabs<Tab: Identifiable & Hashable>: View {
                         if reduceMotion {
                             selection = tab
                         } else {
-                            withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                            withAnimation(GlassMotion.tabSlide) {
                                 selection = tab
                             }
                         }
@@ -43,6 +43,7 @@ struct LiquidGlassSegmentedTabs<Tab: Identifiable & Hashable>: View {
                             .lineLimit(1)
                     }
                     .foregroundStyle(isSelected ? activeForeground : inactiveForeground)
+                    .wfAnimation(GlassMotion.cardHover, value: isSelected, reduceMotion: reduceMotion)
                     .padding(.horizontal, compact ? 11 : 14)
                     .padding(.vertical, compact ? 5 : 6)
                     .frame(minWidth: compact ? 56 : 82)
@@ -344,6 +345,9 @@ final class SliderInteractionState {
     var hoveredID: String?
     var draggingID: String?
     var pointerRatio: Double?
+    /// Continuous 0...1 thumb ratio while actively dragging so the thumb glides
+    /// smoothly under the cursor before magnetically settling onto the snapped groove.
+    var dragRawRatio: Double?
 }
 
 /// Custom optical Liquid Glass slider with cursor-following glow, spring-lifted capsule
@@ -407,6 +411,13 @@ struct LabeledSliderRow: View {
         let span = range.upperBound - range.lowerBound
         guard span > 0 else { return 0 }
         return min(1, max(0, (value - range.lowerBound) / span))
+    }
+
+    private var displayedRatio: Double {
+        if isDragging, let raw = interactionState?.dragRawRatio {
+            return min(1, max(0, raw))
+        }
+        return normalizedValue
     }
 
     var body: some View {
@@ -481,9 +492,9 @@ struct LabeledSliderRow: View {
             let totalWidth = max(thumbWidth, proxy.size.width)
             let halfThumb = thumbWidth / 2
             let travelWidth = max(1, totalWidth - thumbWidth)
-            let thumbCenterX = halfThumb + CGFloat(normalizedValue) * travelWidth
+            let thumbCenterX = halfThumb + CGFloat(displayedRatio) * travelWidth
             let hoverX = (interactionState?.hoveredID == title || isDragging)
-                ? halfThumb + CGFloat(interactionState?.pointerRatio ?? normalizedValue) * travelWidth
+                ? halfThumb + CGFloat(interactionState?.pointerRatio ?? displayedRatio) * travelWidth
                 : thumbCenterX
             let accent = GlassColors.accent(for: colorScheme)
             let filledGradient = LinearGradient(
@@ -521,7 +532,6 @@ struct LabeledSliderRow: View {
                             )
                         )
                         .frame(height: 20)
-                        .blur(radius: 3)
                         .allowsHitTesting(false)
                 }
 
@@ -616,16 +626,25 @@ struct LabeledSliderRow: View {
                         let clampedX = min(max(gesture.location.x - halfThumb, 0), travelWidth)
                         let ratio = Double(clampedX / travelWidth)
                         interactionState?.pointerRatio = ratio
+                        interactionState?.dragRawRatio = ratio
                         updateValue(fromRatio: ratio)
                     }
                     .onEnded { _ in
                         if interactionState?.draggingID == title {
-                            interactionState?.draggingID = nil
+                            if reduceMotion {
+                                interactionState?.draggingID = nil
+                                interactionState?.dragRawRatio = nil
+                            } else {
+                                withAnimation(GlassMotion.dragSettle) {
+                                    interactionState?.draggingID = nil
+                                    interactionState?.dragRawRatio = nil
+                                }
+                            }
                         }
                     }
             )
-            .wfAnimation(.spring(response: 0.24, dampingFraction: 0.78), value: isHovered, reduceMotion: reduceMotion)
-            .wfAnimation(.spring(response: 0.20, dampingFraction: 0.75), value: isDragging, reduceMotion: reduceMotion)
+            .wfAnimation(GlassMotion.dragLift, value: isHovered, reduceMotion: reduceMotion)
+            .wfAnimation(GlassMotion.dragLift, value: isDragging, reduceMotion: reduceMotion)
             .focusable(!isDisabled)
             .focusEffectDisabled()
             .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
@@ -703,7 +722,7 @@ struct LabeledSliderRow: View {
                     }
                 }
             }
-            .wfAnimation(.easeOut(duration: 0.16), value: isEngaged, reduceMotion: reduceMotion)
+            .wfAnimation(GlassMotion.cardHover, value: isEngaged, reduceMotion: reduceMotion)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
@@ -742,7 +761,8 @@ struct GuardRow: View {
     var body: some View {
         HStack(spacing: GlassMetrics.spacingM) {
             GlassIconBadge(symbol: symbol, isActive: isOn, size: GlassMetrics.iconSquircleSize)
-                .wfAnimation(.easeOut(duration: 0.16), value: isOn, reduceMotion: reduceMotion)
+                .scaleEffect(isOn ? 1.0 : 0.96)
+                .wfAnimation(GlassMotion.stateToggle, value: isOn, reduceMotion: reduceMotion)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)

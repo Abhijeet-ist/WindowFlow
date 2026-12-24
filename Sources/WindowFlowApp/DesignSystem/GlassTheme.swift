@@ -34,6 +34,18 @@ enum GlassMetrics {
     static let telemetryFont = Font.system(size: 11, weight: .regular).monospacedDigit()
 }
 
+/// Shared spring and easing curves for cohesive, fluid transitions across the entire app.
+/// Always paired with `accessibilityReduceMotion` checks.
+enum GlassMotion {
+    static let tabSlide = Animation.interactiveSpring(response: 0.36, dampingFraction: 0.84, blendDuration: 0.12)
+    static let tabContent = Animation.spring(response: 0.34, dampingFraction: 0.88)
+    static let stateToggle = Animation.spring(response: 0.30, dampingFraction: 0.82)
+    static let cardHover = Animation.easeOut(duration: 0.18)
+    static let dragLift = Animation.interactiveSpring(response: 0.22, dampingFraction: 0.78)
+    static let dragSettle = Animation.spring(response: 0.26, dampingFraction: 0.80)
+    static let stepFlow = Animation.spring(response: 0.38, dampingFraction: 0.86)
+}
+
 /// Adaptive Light ("Ice Mist") and Dark ("Obsidian Slate") color tokens.
 /// Light-mode accent and status colors are darkened for >= 4.5:1 contrast.
 enum GlassColors {

@@ -9,6 +9,7 @@ import WindowFlowMac
 @Observable
 final class SettingsUIState {
     var selectedTab: SettingsView.SettingsTab = .general
+    var tabTransitionForward: Bool = true
     var outcomeFilter: DecisionOutcome?
     var hoveredPreset: DelayPreset?
     var appSearchQuery: String = ""
@@ -73,28 +74,39 @@ struct SettingsView: View {
             case .inspector: return "4"
             }
         }
+
+        var sortIndex: Int {
+            switch self {
+            case .general: return 0
+            case .apps: return 1
+            case .guards: return 2
+            case .inspector: return 3
+            }
+        }
     }
 
     var body: some View {
-        @Bindable var ui = uiState
-
         ZStack {
             GlassWindowBackground()
 
             VStack(spacing: 0) {
-                headerBar(selection: $ui.selectedTab)
-                    .padding(.top, 14)
-                    .padding(.bottom, 10)
-                    .zIndex(2)
+                headerBar(
+                    selection: Binding(
+                        get: { uiState.selectedTab },
+                        set: { selectTab($0) }
+                    )
+                )
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+                .zIndex(2)
 
                 tabContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .clipped()
                     .id(uiState.selectedTab)
-                    .transition(reduceMotion ? .identity : .opacity)
+                    .transition(tabTransition)
                     .zIndex(1)
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: uiState.selectedTab)
         }
         .background {
             // Invisible tab shortcuts (Cmd-1…Cmd-4) hidden from VoiceOver and Tab focus order.
@@ -113,12 +125,26 @@ struct SettingsView: View {
         }
     }
 
+    private var tabTransition: AnyTransition {
+        if reduceMotion {
+            return .identity
+        }
+        let insertionEdge: Edge = uiState.tabTransitionForward ? .trailing : .leading
+        let removalEdge: Edge = uiState.tabTransitionForward ? .leading : .trailing
+        return .asymmetric(
+            insertion: .move(edge: insertionEdge).combined(with: .opacity),
+            removal: .move(edge: removalEdge).combined(with: .opacity)
+        )
+    }
+
     private func selectTab(_ tab: SettingsTab) {
         guard uiState.selectedTab != tab else { return }
+        let movingForward = tab.sortIndex > uiState.selectedTab.sortIndex
+        uiState.tabTransitionForward = movingForward
         if reduceMotion {
             uiState.selectedTab = tab
         } else {
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+            withAnimation(GlassMotion.tabSlide) {
                 uiState.selectedTab = tab
             }
         }
@@ -211,8 +237,10 @@ private struct GeneralSettingsTab: View {
                         .padding(.horizontal, GlassMetrics.spacingXS)
                 }
             }
-            .padding(GlassMetrics.spacingXL)
+                    .padding(GlassMetrics.spacingXL)
         }
+        .wfAnimation(GlassMotion.stateToggle, value: coordinator.isAccessibilityTrusted, reduceMotion: reduceMotion)
+        .wfAnimation(GlassMotion.stateToggle, value: coordinator.settings.enabled, reduceMotion: reduceMotion)
     }
 
     private var permissionBanner: some View {
@@ -372,11 +400,17 @@ private struct GeneralSettingsTab: View {
                             }
                         }
                     ) {
-                        coordinator.applyPreset(preset)
+                        if reduceMotion {
+                            coordinator.applyPreset(preset)
+                        } else {
+                            withAnimation(GlassMotion.stateToggle) {
+                                coordinator.applyPreset(preset)
+                            }
+                        }
                     }
                 }
             }
-            .wfAnimation(.spring(response: 0.28, dampingFraction: 0.82), value: coordinator.settings.matchingPreset, reduceMotion: reduceMotion)
+            .wfAnimation(GlassMotion.stateToggle, value: coordinator.settings.matchingPreset, reduceMotion: reduceMotion)
         }
     }
 
@@ -479,6 +513,7 @@ private struct PresetOptionCard: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
     private var shortSubtitle: String {
@@ -558,6 +593,9 @@ private struct PresetOptionCard: View {
                 radius: 10,
                 y: 3
             )
+            .scaleEffect(isHovered && !reduceMotion ? 1.014 : 1.0)
+            .wfAnimation(GlassMotion.cardHover, value: isHovered, reduceMotion: reduceMotion)
+            .wfAnimation(GlassMotion.stateToggle, value: isSelected, reduceMotion: reduceMotion)
             .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -762,6 +800,7 @@ private struct AppRuleRow: View {
     let onDelete: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var statusColor: Color {
         rule.excluded ? GlassColors.statusWarning(for: colorScheme) : GlassColors.statusActive(for: colorScheme)
@@ -834,7 +873,13 @@ private struct AppRuleRow: View {
                     set: { excluded in
                         var copy = rule
                         copy.excluded = excluded
-                        onUpdate(copy)
+                        if reduceMotion {
+                            onUpdate(copy)
+                        } else {
+                            withAnimation(GlassMotion.stateToggle) {
+                                onUpdate(copy)
+                            }
+                        }
                     }
                 ))
                 .toggleStyle(.switch)
@@ -900,8 +945,8 @@ private struct GuardsSettingsTab: View {
                             interactionState: uiState.sliderInteraction
                         )
                         .padding(.leading, GlassMetrics.iconSquircleSize + GlassMetrics.spacingM)
-                        .opacity(coordinator.settings.typingGuardEnabled ? 1.0 : 0.55)
-                        .wfAnimation(.easeOut(duration: 0.16), value: coordinator.settings.typingGuardEnabled, reduceMotion: reduceMotion)
+                        .opacity(coordinator.settings.typingGuardEnabled ? 1.0 : 0.50)
+                        .wfAnimation(GlassMotion.stateToggle, value: coordinator.settings.typingGuardEnabled, reduceMotion: reduceMotion)
 
                         Divider()
                             .opacity(0.6)
@@ -958,8 +1003,10 @@ private struct GuardsSettingsTab: View {
                     }
                 }
             }
-            .padding(GlassMetrics.spacingXL)
+                    .padding(GlassMetrics.spacingXL)
         }
+        .wfAnimation(GlassMotion.stateToggle, value: coordinator.isAccessibilityTrusted, reduceMotion: reduceMotion)
+        .wfAnimation(GlassMotion.stateToggle, value: coordinator.settings.enabled, reduceMotion: reduceMotion)
     }
 }
 
