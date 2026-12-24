@@ -1,0 +1,408 @@
+import AppKit
+import Foundation
+import Observation
+import ServiceManagement
+import WindowFlowCore
+
+/// Bridges the pure `DecisionEngine`, macOS `InputMonitor` and `WindowService`,
+/// `DecisionLog`, and `SettingsStore` for the SwiftUI menu bar app.
+@MainActor
+@Observable
+public final class AppCoordinator {
+    public var settings: WindowFlowSettings
+    public private(set) var isAccessibilityTrusted: Bool
+    public private(set) var recentEntries: [DecisionEntry] = []
+    public private(set) var frontmostAppName: String = "—"
+    public private(set) var frontmostBundleID: String?
+    public private(set) var isMonitoring: Bool = false
+    public private(set) var pickerCountdown: Int?
+    public private(set) var lastStatusMessage: String?
+
+    public let decisionLog = DecisionLog(capacity: 250)
+    public let settingsStore: SettingsStore
+    public let engine = DecisionEngine()
+    public let windowService = WindowService()
+    public let inputMonitor = InputMonitor()
+
+    private var dwellTimer: DispatchSourceTimer?
+    private var permissionTimer: Timer?
+    private var pickerTimer: Timer?
+
+    public init(settingsStore: SettingsStore = SettingsStore()) {
+        self.settingsStore = settingsStore
+        self.settings = settingsStore.load()
+        self.isAccessibilityTrusted = WindowService.isAccessibilityTrusted()
+        self.inputMonitor.pauseKey = settings.pauseKey
+
+        refreshFrontmostApp()
+        configureCallbacks()
+        startPermissionWatcher()
+        syncMonitoringState()
+    }
+
+    public enum StatusIconState: Equatable, Sendable {
+        case active
+        case inactive
+        case needsPermission
+    }
+
+    public var isCurrentlyPaused: Bool {
+        settings.isPaused(at: Date())
+    }
+
+    public var statusIconState: StatusIconState {
+        if !isAccessibilityTrusted {
+            return .needsPermission
+        }
+        if !settings.enabled || isCurrentlyPaused {
+            return .inactive
+        }
+        return .active
+    }
+
+    public var menuBarSymbolName: String {
+        switch statusIconState {
+        case .needsPermission:
+            return "exclamationmark.triangle.fill"
+        case .inactive:
+            return "pause.circle"
+        case .active:
+            return "macwindow.on.rectangle"
+        }
+    }
+
+    public var statusSummary: String {
+        if !isAccessibilityTrusted {
+            return "Needs Accessibility permission"
+        }
+        if !settings.enabled {
+            return "Turned off"
+        }
+        if let pausedUntil = settings.pausedUntil, pausedUntil > Date() {
+            let formatter = DateFormatter()
+            formatter.timeStyle = .short
+            return "Paused until \(formatter.string(from: pausedUntil))"
+        }
+        return "Active · \(settings.hoverDelayMs) ms delay"
+    }
+
+    // MARK: - Settings Mutations
+
+    public func updateSettings(_ mutate: (inout WindowFlowSettings) -> Void) {
+        mutate(&settings)
+        inputMonitor.pauseKey = settings.pauseKey
+        do {
+            try settingsStore.save(settings)
+        } catch {
+            lastStatusMessage = "Could not save settings: \(error.localizedDescription)"
+        }
+        syncMonitoringState()
+    }
+
+    public func applyPreset(_ preset: DelayPreset) {
+        updateSettings { $0.apply(preset: preset) }
+    }
+
+    public func toggleEnabled() {
+        updateSettings {
+            $0.enabled.toggle()
+            if $0.enabled {
+                $0.pausedUntil = nil
+            }
+        }
+    }
+
+    public func pauseForOneHour() {
+        updateSettings {
+            $0.enabled = true
+            $0.pausedUntil = Date().addingTimeInterval(3600)
+        }
+    }
+
+    public func resumeNow() {
+        updateSettings {
+            $0.enabled = true
+            $0.pausedUntil = nil
+        }
+    }
+
+    public func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            updateSettings { $0.launchAtLogin = enabled }
+            lastStatusMessage = nil
+        } catch {
+            lastStatusMessage = "Launch at login requires a packaged app bundle: \(error.localizedDescription)"
+        }
+    }
+
+    public func toggleRuleForCurrentApp() {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              let name = app.localizedName else { return }
+        let key = app.bundleIdentifier ?? name
+        updateSettings { s in
+            if let existing = s.appRules.first(where: { $0.key == key }) {
+                s.upsertRule(AppRule(
+                    key: key,
+                    appName: name,
+                    excluded: !existing.excluded,
+                    customDelayMs: existing.customDelayMs
+                ))
+            } else {
+                s.upsertRule(AppRule(key: key, appName: name, excluded: true))
+            }
+        }
+    }
+
+    public func currentAppRule() -> AppRule? {
+        if let bundleID = frontmostBundleID,
+           let match = settings.appRules.first(where: { $0.key == bundleID }) {
+            return match
+        }
+        return settings.appRules.first(where: { $0.key == frontmostAppName })
+    }
+
+    public func startPointToAddAppRule(seconds: Int = 3) {
+        pickerTimer?.invalidate()
+        pickerCountdown = seconds
+        lastStatusMessage = "Hover over the app you want to add..."
+
+        pickerTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard let remaining = self.pickerCountdown else {
+                    self.pickerTimer?.invalidate()
+                    self.pickerTimer = nil
+                    return
+                }
+                if remaining <= 1 {
+                    self.pickerTimer?.invalidate()
+                    self.pickerTimer = nil
+                    self.pickerCountdown = nil
+                    let point = NSEvent.mouseLocation
+                    self.windowService.queue.async { [weak self] in
+                        let window = self?.windowService.findWindowUnderPointer(appKitPoint: point)
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            guard let window, !window.isSystemSurface else {
+                                self.lastStatusMessage = "No app window found under the pointer."
+                                return
+                            }
+                            let key = window.ruleKey
+                            if !self.settings.appRules.contains(where: { $0.key == key }) {
+                                self.updateSettings {
+                                    $0.upsertRule(AppRule(key: key, appName: window.appName, excluded: true))
+                                }
+                            }
+                            self.lastStatusMessage = "Added rule for \(window.appName)."
+                        }
+                    }
+                } else {
+                    self.pickerCountdown = remaining - 1
+                }
+            }
+        }
+    }
+
+    // MARK: - Permissions
+
+    public func requestAccessibilityAccess() {
+        WindowService.promptAccessibilityPermission()
+        WindowService.openAccessibilitySettings()
+    }
+
+    public func recheckAccessibility() {
+        let trusted = WindowService.isAccessibilityTrusted()
+        if trusted != isAccessibilityTrusted {
+            isAccessibilityTrusted = trusted
+            if !trusted {
+                recordEntry(DecisionEntry(outcome: .skipped, reason: .accessibilityMissing))
+            }
+            syncMonitoringState()
+        }
+    }
+
+    // MARK: - Inspector Actions
+
+    public func clearLog() {
+        decisionLog.clear()
+        recentEntries = []
+    }
+
+    public func copyInspectorReport() {
+        let report = decisionLog.formattedReport(settings: settings)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(report, forType: .string)
+        lastStatusMessage = "Copied Inspector report to clipboard."
+    }
+
+    public func logStats() -> (switched: Int, skipped: Int, waiting: Int, failed: Int, p95AddedLatencyMs: Double?) {
+        decisionLog.stats()
+    }
+
+    // MARK: - Internal Wiring
+
+    private func configureCallbacks() {
+        inputMonitor.onPointerMoved = { [weak self] _, timestamp in
+            guard let self else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let point = NSEvent.mouseLocation
+                let cg = WindowService.cgPoint(fromAppKitScreenPoint: point)
+                let action = self.engine.handlePointerMoved(
+                    to: PointerPoint(x: Double(cg.x), y: Double(cg.y)),
+                    timestamp: timestamp,
+                    settings: self.settings,
+                    now: Date()
+                )
+                self.handleEngineAction(action)
+            }
+        }
+
+        inputMonitor.onAppActivatedBySystem = { [weak self] newPID in
+            guard let self else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.refreshFrontmostApp()
+                let mouse = NSEvent.mouseLocation
+                self.windowService.queue.async { [weak self] in
+                    let pointerWindow = self?.windowService.findWindowUnderPointer(appKitPoint: mouse)
+                    Task { @MainActor [weak self] in
+                        self?.engine.handleKeyboardSwitch(pointerWindow: pointerWindow, newFrontmostPID: newPID)
+                    }
+                }
+            }
+        }
+    }
+
+    private func startPermissionWatcher() {
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.recheckAccessibility()
+                self?.refreshFrontmostApp()
+            }
+        }
+    }
+
+    private func refreshFrontmostApp() {
+        let front = NSWorkspace.shared.frontmostApplication
+        frontmostAppName = front?.localizedName ?? "—"
+        frontmostBundleID = front?.bundleIdentifier
+    }
+
+    private func syncMonitoringState() {
+        let shouldMonitor = isAccessibilityTrusted && settings.enabled && !isCurrentlyPaused
+        if shouldMonitor && !isMonitoring {
+            inputMonitor.start()
+            isMonitoring = true
+        } else if !shouldMonitor && isMonitoring {
+            cancelDwellTimer()
+            inputMonitor.stop()
+            isMonitoring = false
+        }
+    }
+
+    private func handleEngineAction(_ action: EngineAction) {
+        switch action {
+        case .none:
+            break
+        case .cancelTimer:
+            cancelDwellTimer()
+        case .scheduleTimer(let afterMs):
+            scheduleDwellTimer(afterMs: afterMs)
+        case .performSwitch(let target, let configuredDelayMs, let timerFiredAt):
+            executeSwitch(target: target, configuredDelayMs: configuredDelayMs, timerFiredAt: timerFiredAt)
+        }
+    }
+
+    private func scheduleDwellTimer(afterMs: Int) {
+        cancelDwellTimer()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        let delay = DispatchTime.now() + .milliseconds(max(1, afterMs))
+        timer.schedule(deadline: delay)
+        timer.setEventHandler { [weak self] in
+            self?.dwellTimer = nil
+            self?.evaluateNow()
+        }
+        dwellTimer = timer
+        timer.resume()
+    }
+
+    private func cancelDwellTimer() {
+        dwellTimer?.cancel()
+        dwellTimer = nil
+    }
+
+    private func evaluateNow() {
+        let mouse = NSEvent.mouseLocation
+        let pauseHeld = inputMonitor.isPauseKeyHeld
+        let buttonDown = inputMonitor.isMouseButtonDown
+        let lastKey = inputMonitor.lastKeystrokeTime
+        let settingsCopy = settings
+        let now = Date()
+
+        windowService.queue.async { [weak self] in
+            guard let self else { return }
+            let snapshot = self.windowService.captureSnapshot(
+                appKitPoint: mouse,
+                isPauseKeyHeld: pauseHeld,
+                isMouseButtonDown: buttonDown,
+                lastKeystrokeTime: lastKey
+            )
+            let timestamp = ProcessInfo.processInfo.systemUptime
+
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let result = self.engine.evaluate(
+                    snapshot: snapshot,
+                    timestamp: timestamp,
+                    settings: settingsCopy,
+                    now: now
+                )
+                if let entry = result.entry {
+                    self.recordEntry(entry)
+                }
+                self.handleEngineAction(result.action)
+            }
+        }
+    }
+
+    private func executeSwitch(
+        target: WindowIdentifier,
+        configuredDelayMs: Int,
+        timerFiredAt: TimeInterval
+    ) {
+        let frontBefore = frontmostAppName
+        inputMonitor.expectWindowFlowActivation(pid: target.pid)
+
+        windowService.queue.async { [weak self] in
+            guard let self else { return }
+            let result = self.windowService.raiseAndActivate(target: target)
+            let completedAt = ProcessInfo.processInfo.systemUptime
+
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let entry = self.engine.recordSwitchResult(
+                    target: target,
+                    configuredDelayMs: configuredDelayMs,
+                    timerFiredAt: timerFiredAt,
+                    completedAt: completedAt,
+                    frontmostAppBefore: frontBefore,
+                    result: result
+                )
+                self.recordEntry(entry)
+                self.refreshFrontmostApp()
+            }
+        }
+    }
+
+    private func recordEntry(_ entry: DecisionEntry) {
+        decisionLog.append(entry)
+        recentEntries = decisionLog.entries
+    }
+}
