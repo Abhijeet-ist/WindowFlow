@@ -9,6 +9,16 @@ final class OnboardingUIState {
     var step = 0
     var activePracticeCard = 0
     var practiceSwitchCount = 0
+    @ObservationIgnored
+    var pendingPracticeSwitch: DispatchWorkItem?
+    @ObservationIgnored
+    var pendingPracticeSwitchID: UUID?
+
+    func cancelPendingPracticeSwitch() {
+        pendingPracticeSwitch?.cancel()
+        pendingPracticeSwitch = nil
+        pendingPracticeSwitchID = nil
+    }
 }
 
 struct OnboardingView: View {
@@ -129,6 +139,9 @@ struct OnboardingView: View {
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }
+        .onDisappear {
+            uiState.cancelPendingPracticeSwitch()
+        }
     }
 
     private var presetStep: some View {
@@ -172,12 +185,22 @@ struct OnboardingView: View {
     }
 
     private func schedulePracticeSwitch(to card: Int) {
+        uiState.cancelPendingPracticeSwitch()
         guard card != uiState.activePracticeCard else { return }
         let delay = Double(max(0, coordinator.settings.hoverDelayMs)) / 1000.0
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            uiState.activePracticeCard = card
-            uiState.practiceSwitchCount += 1
+        let switchID = UUID()
+        let item = DispatchWorkItem {
+            MainActor.assumeIsolated {
+                guard uiState.pendingPracticeSwitchID == switchID else { return }
+                uiState.pendingPracticeSwitch = nil
+                uiState.pendingPracticeSwitchID = nil
+                uiState.activePracticeCard = card
+                uiState.practiceSwitchCount += 1
+            }
         }
+        uiState.pendingPracticeSwitchID = switchID
+        uiState.pendingPracticeSwitch = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 }
 
