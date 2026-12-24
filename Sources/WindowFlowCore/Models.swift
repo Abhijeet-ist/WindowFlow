@@ -10,9 +10,13 @@ public struct PointerPoint: Equatable, Hashable, Sendable, Codable {
     }
 
     public func distance(to other: PointerPoint) -> Double {
+        distanceSquared(to: other).squareRoot()
+    }
+
+    public func distanceSquared(to other: PointerPoint) -> Double {
         let dx = x - other.x
         let dy = y - other.y
-        return (dx * dx + dy * dy).squareRoot()
+        return dx * dx + dy * dy
     }
 }
 
@@ -467,9 +471,7 @@ public enum DecisionReason: Equatable, Hashable, Sendable, Codable {
         case .disabled:
             return "WindowFlow is turned off"
         case .pausedUntil(let date):
-            let formatter = DateFormatter()
-            formatter.timeStyle = .short
-            return "Paused until \(formatter.string(from: date))"
+            return "Paused until \(date.formatted(date: .omitted, time: .shortened))"
         case .pauseKeyHeld:
             return "Pause key is held"
         case .accessibilityMissing:

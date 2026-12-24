@@ -52,7 +52,8 @@ public struct AccessibilityStageInput: Equatable, Sendable {
 
 /// Pure hover-to-focus decision engine. Zero macOS/AppKit dependencies so every
 /// check can be unit-tested deterministically without moving a real pointer.
-public final class DecisionEngine: @unchecked Sendable {
+/// Owned and mutated exclusively on `@MainActor` (or sequentially in unit tests).
+public final class DecisionEngine {
     public private(set) var lastMovementAnchor: PointerPoint?
     public private(set) var lastMovementTimestamp: TimeInterval?
     public private(set) var lastObservedWindowKey: String?
@@ -106,8 +107,8 @@ public final class DecisionEngine: @unchecked Sendable {
         }
 
         if let anchor = lastMovementAnchor {
-            let moved = anchor.distance(to: point)
-            if moved < settings.movementThresholdPoints {
+            let threshold = max(0, settings.movementThresholdPoints)
+            if anchor.distanceSquared(to: point) < threshold * threshold {
                 return .none
             }
         }

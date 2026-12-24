@@ -2,6 +2,7 @@ import Foundation
 
 /// Bounded in-memory ring-buffer log of recent hover decisions for the Inspector UI and copyable report.
 /// Preserves newest-first ordering with O(1) append and fixed capacity (no coalescing).
+/// `@unchecked Sendable`: all mutable ring-buffer state (`buffer`, `head`, `count`) is guarded by `lock`.
 public final class DecisionLog: @unchecked Sendable {
     public let capacity: Int
     private let lock = NSLock()

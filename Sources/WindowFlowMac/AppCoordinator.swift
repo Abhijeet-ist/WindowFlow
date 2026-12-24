@@ -115,9 +115,7 @@ public final class AppCoordinator {
             return "Turned off"
         }
         if let pausedUntil = settings.pausedUntil, pausedUntil > Date() {
-            let formatter = DateFormatter()
-            formatter.timeStyle = .short
-            return "Paused until \(formatter.string(from: pausedUntil))"
+            return "Paused until \(pausedUntil.formatted(date: .omitted, time: .shortened))"
         }
         return "Active · \(settings.hoverDelayMs) ms delay"
     }
@@ -356,6 +354,7 @@ public final class AppCoordinator {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.refreshFrontmostApp()
+                guard self.settings.respectKeyboardSwitching else { return }
                 let mouse = NSEvent.mouseLocation
                 self.windowService.queue.async { [weak self] in
                     let pointerWindow = self?.windowService.findWindowUnderPointer(appKitPoint: mouse)

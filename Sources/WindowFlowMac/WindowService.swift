@@ -7,6 +7,9 @@ import WindowFlowCore
 
 /// Handles all Accessibility and CoreGraphics window inspection, raising, and verification
 /// on a dedicated background serial queue with a short AX messaging timeout.
+/// `@unchecked Sendable`: mutable caches (`capturedAXTargets`, `lastCGWindowList`, `nextTargetToken`)
+/// are accessed exclusively on `queue`, while `bundleIDCache` and `cachedPrimaryDisplayHeight` use
+/// `OSAllocatedUnfairLock`. `systemWideElement` is immutable and thread-safe per AX docs.
 public final class WindowService: @unchecked Sendable {
     public let queue = DispatchQueue(label: "com.windowflow.window-service", qos: .userInteractive)
     private let axTimeoutSeconds: Float = 0.15

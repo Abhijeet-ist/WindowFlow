@@ -7,6 +7,8 @@ import WindowFlowCore
 /// and app-activation notifications for keyboard switching.
 /// Mouse button and pause modifier state are queried live to avoid stuck state
 /// when releases occur over WindowFlow's own windows.
+/// `@unchecked Sendable`: lifecycle/configuration properties are accessed from `@MainActor`,
+/// while shared timestamps/activation expectations written by event handlers are guarded by `stateLock`.
 public final class InputMonitor: @unchecked Sendable {
     public var onPointerMoved: ((NSPoint, TimeInterval) -> Void)?
     public var onAppActivatedBySystem: ((Int32) -> Void)?
