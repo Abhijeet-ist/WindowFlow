@@ -409,6 +409,12 @@ private struct InspectorTab: View {
                 .listStyle(.inset)
             }
         }
+        .onAppear {
+            coordinator.setInspectorVisible(true)
+        }
+        .onDisappear {
+            coordinator.setInspectorVisible(false)
+        }
     }
 
     private func color(for outcome: DecisionOutcome) -> Color {

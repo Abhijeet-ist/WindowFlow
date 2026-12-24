@@ -17,6 +17,8 @@ public final class AppCoordinator {
     public private(set) var isMonitoring: Bool = false
     public private(set) var pickerCountdown: Int?
     public private(set) var lastStatusMessage: String?
+    @ObservationIgnored
+    public private(set) var isInspectorVisible: Bool = false
 
     public let decisionLog = DecisionLog(capacity: 250)
     public let settingsStore: SettingsStore
@@ -264,6 +266,15 @@ public final class AppCoordinator {
     }
 
     // MARK: - Inspector Actions
+
+    public func setInspectorVisible(_ visible: Bool) {
+        isInspectorVisible = visible
+        if visible {
+            recentEntries = decisionLog.entries
+        } else if !recentEntries.isEmpty {
+            recentEntries = []
+        }
+    }
 
     public func clearLog() {
         decisionLog.clear()
@@ -541,6 +552,7 @@ public final class AppCoordinator {
             return
         }
 
+        let fetchTitle = isInspectorVisible
         let mouse = NSEvent.mouseLocation
 
         // Stage B (Background serial queue, CG only, 0 AX IPC)
@@ -585,7 +597,7 @@ public final class AppCoordinator {
                             frontmostPID: cg.frontmostPID,
                             menuGuardEnabled: settingsCopy.menuGuardEnabled,
                             pauseInFullScreen: settingsCopy.pauseInFullScreen,
-                            fetchTitle: false
+                            fetchTitle: fetchTitle
                         )
                         let axTimestamp = ProcessInfo.processInfo.systemUptime
 
@@ -659,6 +671,8 @@ public final class AppCoordinator {
 
     private func recordEntry(_ entry: DecisionEntry) {
         decisionLog.append(entry)
-        recentEntries = decisionLog.entries
+        if isInspectorVisible {
+            recentEntries = decisionLog.entries
+        }
     }
 }
