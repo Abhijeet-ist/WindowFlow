@@ -253,6 +253,19 @@ public struct WindowFlowSettings: Equatable, Sendable, Codable {
         guard enabled, let pausedUntil, pausedUntil > now else { return nil }
         return pausedUntil.timeIntervalSince(now)
     }
+
+    /// Shortest delay (in ms) that could trigger a switch, accounting for non-excluded per-app custom delays.
+    public var initialDwellDelayMs: Int {
+        let global = max(0, hoverDelayMs)
+        let shortestCustom = appRules
+            .lazy
+            .filter { !$0.excluded }
+            .compactMap(\.customDelayMs)
+            .map { max(0, $0) }
+            .min()
+        guard let shortestCustom else { return global }
+        return min(global, shortestCustom)
+    }
 }
 
 public enum BusyReason: String, Equatable, Hashable, Sendable, Codable {

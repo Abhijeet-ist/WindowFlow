@@ -410,4 +410,104 @@ struct DecisionEngineTests {
         // Single candidate with matching PID and no bounds -> unambiguous match
         #expect(WindowMatcher.bestMatchIndex(query: noBounds, candidates: [winA]) == 0)
     }
+
+    @Test("Per-app custom delays work when shorter, equal, and longer than global delay")
+    func perAppCustomDelayShorterEqualLonger() {
+        let engine = DecisionEngine()
+        var settings = WindowFlowSettings(hoverDelayMs: 200)
+
+        let fastApp = WindowIdentifier(
+            pid: 301, bundleIdentifier: "com.example.Fast", appName: "Fast", windowID: 1, role: .standardWindow
+        )
+        let equalApp = WindowIdentifier(
+            pid: 302, bundleIdentifier: "com.example.Equal", appName: "Equal", windowID: 2, role: .standardWindow
+        )
+        let slowApp = WindowIdentifier(
+            pid: 303, bundleIdentifier: "com.example.Slow", appName: "Slow", windowID: 3, role: .standardWindow
+        )
+        let regularApp = WindowIdentifier(
+            pid: 304, bundleIdentifier: "com.example.Regular", appName: "Regular", windowID: 4, role: .standardWindow
+        )
+        let excludedShortApp = WindowIdentifier(
+            pid: 305, bundleIdentifier: "com.example.Excluded", appName: "Excluded", windowID: 5, role: .standardWindow
+        )
+
+        settings.upsertRule(AppRule(key: "com.example.Excluded", appName: "Excluded", excluded: true, customDelayMs: 10))
+        // Excluded rule with shorter delay must NOT shorten global initial timer
+        #expect(engine.handlePointerMoved(to: .init(x: 0, y: 0), timestamp: 0.0, settings: settings) == .scheduleTimer(afterMs: 200))
+
+        settings.upsertRule(AppRule(key: "com.example.Fast", appName: "Fast", excluded: false, customDelayMs: 40))
+        settings.upsertRule(AppRule(key: "com.example.Equal", appName: "Equal", excluded: false, customDelayMs: 200))
+        settings.upsertRule(AppRule(key: "com.example.Slow", appName: "Slow", excluded: false, customDelayMs: 350))
+
+        // 1. Shorter (40 ms < 200 ms global): initial timer schedules 40 ms and fires early
+        let moveFast = engine.handlePointerMoved(to: .init(x: 10, y: 10), timestamp: 1.0, settings: settings)
+        #expect(moveFast == .scheduleTimer(afterMs: 40))
+        let fastRes = engine.evaluate(
+            snapshot: makeSnapshot(window: fastApp, frontmostPID: 101, frontmostAppName: "Safari"),
+            timestamp: 1.04,
+            settings: settings
+        )
+        #expect(fastRes.action == .performSwitch(target: fastApp, configuredDelayMs: 40, timerFiredAt: 1.04))
+
+        // 2. Equal (200 ms == 200 ms global): re-arms remaining 160 ms, fires at 200 ms
+        let moveEqual = engine.handlePointerMoved(to: .init(x: 50, y: 50), timestamp: 2.0, settings: settings)
+        #expect(moveEqual == .scheduleTimer(afterMs: 40))
+        let equalWait = engine.evaluate(
+            snapshot: makeSnapshot(window: equalApp, frontmostPID: 101, frontmostAppName: "Safari"),
+            timestamp: 2.04,
+            settings: settings
+        )
+        #expect(equalWait.action == .scheduleTimer(afterMs: 160))
+        #expect(equalWait.entry?.outcome == .waiting)
+        let equalReady = engine.evaluate(
+            snapshot: makeSnapshot(window: equalApp, frontmostPID: 101, frontmostAppName: "Safari"),
+            timestamp: 2.20,
+            settings: settings
+        )
+        #expect(equalReady.action == .performSwitch(target: equalApp, configuredDelayMs: 200, timerFiredAt: 2.20))
+
+        // 3. Longer (350 ms > 200 ms global): re-arms remaining 310 ms, fires at 350 ms
+        let moveSlow = engine.handlePointerMoved(to: .init(x: 90, y: 90), timestamp: 3.0, settings: settings)
+        #expect(moveSlow == .scheduleTimer(afterMs: 40))
+        let slowWait = engine.evaluate(
+            snapshot: makeSnapshot(window: slowApp, frontmostPID: 101, frontmostAppName: "Safari"),
+            timestamp: 3.04,
+            settings: settings
+        )
+        #expect(slowWait.action == .scheduleTimer(afterMs: 310))
+        #expect(slowWait.entry?.outcome == .waiting)
+        let slowReady = engine.evaluate(
+            snapshot: makeSnapshot(window: slowApp, frontmostPID: 101, frontmostAppName: "Safari"),
+            timestamp: 3.35,
+            settings: settings
+        )
+        #expect(slowReady.action == .performSwitch(target: slowApp, configuredDelayMs: 350, timerFiredAt: 3.35))
+
+        // 4. App with NO custom rule still waits global 200 ms, without noisy waiting log entry
+        _ = engine.handlePointerMoved(to: .init(x: 130, y: 130), timestamp: 4.0, settings: settings)
+        let regWait = engine.evaluate(
+            snapshot: makeSnapshot(window: regularApp, frontmostPID: 101, frontmostAppName: "Safari"),
+            timestamp: 4.04,
+            settings: settings
+        )
+        #expect(regWait.action == .scheduleTimer(afterMs: 160))
+        #expect(regWait.entry == nil)
+        let regReady = engine.evaluate(
+            snapshot: makeSnapshot(window: regularApp, frontmostPID: 101, frontmostAppName: "Safari"),
+            timestamp: 4.20,
+            settings: settings
+        )
+        #expect(regReady.action == .performSwitch(target: regularApp, configuredDelayMs: 200, timerFiredAt: 4.20))
+
+        // Excluded app is still excluded even if checked at early wake
+        _ = engine.handlePointerMoved(to: .init(x: 170, y: 170), timestamp: 5.0, settings: settings)
+        let excludedRes = engine.evaluate(
+            snapshot: makeSnapshot(window: excludedShortApp, frontmostPID: 101, frontmostAppName: "Safari"),
+            timestamp: 5.04,
+            settings: settings
+        )
+        #expect(excludedRes.action == .none)
+        #expect(excludedRes.entry?.reason == .appExcluded("Excluded"))
+    }
 }

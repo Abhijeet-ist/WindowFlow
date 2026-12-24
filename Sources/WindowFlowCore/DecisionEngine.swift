@@ -66,7 +66,7 @@ public final class DecisionEngine: @unchecked Sendable {
         lastMovementTimestamp = timestamp
         isTimerPending = true
         pendingTargetKey = nil
-        pendingDelayMs = max(0, settings.hoverDelayMs)
+        pendingDelayMs = settings.initialDwellDelayMs
         timerStartedAt = timestamp
         return .scheduleTimer(afterMs: pendingDelayMs)
     }
@@ -191,16 +191,22 @@ public final class DecisionEngine: @unchecked Sendable {
             isTimerPending = true
             pendingTargetKey = targetKey
             pendingDelayMs = effectiveDelayMs
-            let entry = DecisionEntry(
-                timestamp: now,
-                outcome: .waiting,
-                reason: .waitingForAppDelay(remainingMs: remaining, targetDelayMs: effectiveDelayMs),
-                targetApp: target.appName,
-                targetBundleID: target.bundleIdentifier,
-                targetWindowTitle: target.windowTitle,
-                frontmostApp: snapshot.frontmostAppName,
-                configuredDelayMs: effectiveDelayMs
-            )
+            let entry: DecisionEntry?
+            if rule?.customDelayMs != nil {
+                entry = DecisionEntry(
+                    timestamp: now,
+                    outcome: .waiting,
+                    reason: .waitingForAppDelay(remainingMs: remaining, targetDelayMs: effectiveDelayMs),
+                    targetApp: target.appName,
+                    targetBundleID: target.bundleIdentifier,
+                    targetWindowTitle: target.windowTitle,
+                    frontmostApp: snapshot.frontmostAppName,
+                    configuredDelayMs: effectiveDelayMs
+                )
+            } else {
+                // Early wake triggered solely by another app's shorter custom delay.
+                entry = nil
+            }
             return (.scheduleTimer(afterMs: remaining), entry)
         }
 
