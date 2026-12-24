@@ -432,7 +432,7 @@ struct LabeledSliderRow: View {
 
                 if let grooveSpec {
                     grooveRuler(spec: grooveSpec)
-                        .frame(height: grooveSpec.showsMajorLabels ? 20 : 9)
+                        .frame(height: grooveSpec.showsMajorLabels ? 22 : 9)
                 }
             }
 
@@ -561,7 +561,7 @@ struct LabeledSliderRow: View {
                         LinearGradient(
                             colors: reduceTransparency
                                 ? [Color.white, Color.white]
-                                : [Color.white.opacity(0.98), Color.white.opacity(colorScheme == .dark ? 0.80 : 0.88)],
+                                : [Color.white, Color(white: colorScheme == .dark ? 0.91 : 0.94)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
@@ -627,6 +627,7 @@ struct LabeledSliderRow: View {
             .wfAnimation(.spring(response: 0.24, dampingFraction: 0.78), value: isHovered, reduceMotion: reduceMotion)
             .wfAnimation(.spring(response: 0.20, dampingFraction: 0.75), value: isDragging, reduceMotion: reduceMotion)
             .focusable(!isDisabled)
+            .focusEffectDisabled()
             .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
                 guard !isDisabled else { return .ignored }
                 let delta = press.key == .rightArrow ? step : -step
