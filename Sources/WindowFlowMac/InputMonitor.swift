@@ -11,8 +11,15 @@ public final class InputMonitor: @unchecked Sendable {
     public var onPointerMoved: ((NSPoint, TimeInterval) -> Void)?
     public var onAppActivatedBySystem: ((Int32) -> Void)?
     public var pauseKey: PauseModifierKey = .option
+    public var typingGuardEnabled: Bool = true {
+        didSet {
+            guard typingGuardEnabled != oldValue else { return }
+            syncKeyMonitor()
+        }
+    }
 
-    private var monitors: [Any] = []
+    private var moveMonitor: Any?
+    private var keyMonitor: Any?
     private var workspaceObserver: NSObjectProtocol?
     private let stateLock = NSLock()
     private var _lastKeystrokeTime: TimeInterval?
@@ -26,7 +33,7 @@ public final class InputMonitor: @unchecked Sendable {
     }
 
     public var isRunning: Bool {
-        !monitors.isEmpty
+        moveMonitor != nil
     }
 
     public var isMouseButtonDown: Bool {
@@ -64,25 +71,15 @@ public final class InputMonitor: @unchecked Sendable {
     }
 
     public func start() {
-        guard monitors.isEmpty else { return }
+        guard moveMonitor == nil else { return }
 
-        if let moveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved], handler: { [weak self] _ in
+        moveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved], handler: { [weak self] _ in
             let point = NSEvent.mouseLocation
             let now = ProcessInfo.processInfo.systemUptime
             self?.onPointerMoved?(point, now)
-        }) {
-            monitors.append(moveMonitor)
-        }
+        })
 
-        if let keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown], handler: { [weak self] _ in
-            guard let self else { return }
-            let now = ProcessInfo.processInfo.systemUptime
-            self.stateLock.lock()
-            self._lastKeystrokeTime = now
-            self.stateLock.unlock()
-        }) {
-            monitors.append(keyMonitor)
-        }
+        syncKeyMonitor()
 
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
@@ -110,10 +107,15 @@ public final class InputMonitor: @unchecked Sendable {
     }
 
     public func stop() {
-        for monitor in monitors {
-            NSEvent.removeMonitor(monitor)
+        if let moveMonitor {
+            NSEvent.removeMonitor(moveMonitor)
+            self.moveMonitor = nil
         }
-        monitors.removeAll()
+
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
 
         if let workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
@@ -121,7 +123,33 @@ public final class InputMonitor: @unchecked Sendable {
         }
 
         stateLock.lock()
+        _lastKeystrokeTime = nil
         expectedActivationPID = nil
         stateLock.unlock()
+    }
+
+    /// Registers the `.keyDown` monitor only while monitoring is active and the typing guard is enabled.
+    /// `CGEventSource.secondsSinceLastEventType` cannot replace this on macOS 27.2.1 because
+    /// empirical testing showed 0.5 s bucket quantization, coarser than the 350–500 ms quiet window.
+    private func syncKeyMonitor() {
+        guard moveMonitor != nil, typingGuardEnabled else {
+            if let keyMonitor {
+                NSEvent.removeMonitor(keyMonitor)
+                self.keyMonitor = nil
+            }
+            stateLock.lock()
+            _lastKeystrokeTime = nil
+            stateLock.unlock()
+            return
+        }
+
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown], handler: { [weak self] _ in
+            guard let self else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.stateLock.lock()
+            self._lastKeystrokeTime = now
+            self.stateLock.unlock()
+        })
     }
 }

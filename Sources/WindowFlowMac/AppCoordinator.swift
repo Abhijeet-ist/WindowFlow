@@ -37,6 +37,7 @@ public final class AppCoordinator {
         self.settings = settingsStore.load()
         self.isAccessibilityTrusted = WindowService.isAccessibilityTrusted()
         self.inputMonitor.pauseKey = settings.pauseKey
+        self.inputMonitor.typingGuardEnabled = settings.typingGuardEnabled
 
         refreshFrontmostApp()
         configureCallbacks()
@@ -110,6 +111,7 @@ public final class AppCoordinator {
     public func updateSettings(_ mutate: (inout WindowFlowSettings) -> Void) {
         mutate(&settings)
         inputMonitor.pauseKey = settings.pauseKey
+        inputMonitor.typingGuardEnabled = settings.typingGuardEnabled
         do {
             try settingsStore.save(settings)
         } catch {
