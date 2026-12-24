@@ -1,9 +1,12 @@
 import AppKit
+import CoreGraphics
 import Foundation
 import WindowFlowCore
 
-/// Monitors global mouse movement, mouse button state, keystroke timestamps (never content),
-/// modifier flags for the pause key, and app-activation notifications for keyboard switching.
+/// Monitors global mouse movement, keystroke timestamps (never content),
+/// and app-activation notifications for keyboard switching.
+/// Mouse button and pause modifier state are queried live to avoid stuck state
+/// when releases occur over WindowFlow's own windows.
 public final class InputMonitor: @unchecked Sendable {
     public var onPointerMoved: ((NSPoint, TimeInterval) -> Void)?
     public var onAppActivatedBySystem: ((Int32) -> Void)?
@@ -12,9 +15,7 @@ public final class InputMonitor: @unchecked Sendable {
     private var monitors: [Any] = []
     private var workspaceObserver: NSObjectProtocol?
     private let stateLock = NSLock()
-    private var _isMouseButtonDown = false
     private var _lastKeystrokeTime: TimeInterval?
-    private var _currentModifiers: NSEvent.ModifierFlags = []
     private var expectedActivationPID: Int32?
     private var expectedActivationExpiry: TimeInterval = 0
 
@@ -29,9 +30,7 @@ public final class InputMonitor: @unchecked Sendable {
     }
 
     public var isMouseButtonDown: Bool {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return _isMouseButtonDown
+        NSEvent.pressedMouseButtons != 0
     }
 
     public var lastKeystrokeTime: TimeInterval? {
@@ -42,16 +41,16 @@ public final class InputMonitor: @unchecked Sendable {
 
     public var isPauseKeyHeld: Bool {
         stateLock.lock()
-        let flags = _currentModifiers
         let key = pauseKey
         stateLock.unlock()
 
+        let flags = CGEventSource.flagsState(.combinedSessionState)
         switch key {
         case .none: return false
-        case .option: return flags.contains(.option)
-        case .control: return flags.contains(.control)
-        case .shift: return flags.contains(.shift)
-        case .command: return flags.contains(.command)
+        case .option: return flags.contains(.maskAlternate)
+        case .control: return flags.contains(.maskControl)
+        case .shift: return flags.contains(.maskShift)
+        case .command: return flags.contains(.maskCommand)
         }
     }
 
@@ -75,42 +74,6 @@ public final class InputMonitor: @unchecked Sendable {
             monitors.append(moveMonitor)
         }
 
-        if let dragMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseDragged, .rightMouseDragged, .otherMouseDragged],
-            handler: { [weak self] _ in
-                guard let self else { return }
-                self.stateLock.lock()
-                self._isMouseButtonDown = true
-                self.stateLock.unlock()
-            }
-        ) {
-            monitors.append(dragMonitor)
-        }
-
-        if let downMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown],
-            handler: { [weak self] _ in
-                guard let self else { return }
-                self.stateLock.lock()
-                self._isMouseButtonDown = true
-                self.stateLock.unlock()
-            }
-        ) {
-            monitors.append(downMonitor)
-        }
-
-        if let upMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseUp, .rightMouseUp, .otherMouseUp],
-            handler: { [weak self] _ in
-                guard let self else { return }
-                self.stateLock.lock()
-                self._isMouseButtonDown = false
-                self.stateLock.unlock()
-            }
-        ) {
-            monitors.append(upMonitor)
-        }
-
         if let keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown], handler: { [weak self] _ in
             guard let self else { return }
             let now = ProcessInfo.processInfo.systemUptime
@@ -119,15 +82,6 @@ public final class InputMonitor: @unchecked Sendable {
             self.stateLock.unlock()
         }) {
             monitors.append(keyMonitor)
-        }
-
-        if let flagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged], handler: { [weak self] event in
-            guard let self else { return }
-            self.stateLock.lock()
-            self._currentModifiers = event.modifierFlags
-            self.stateLock.unlock()
-        }) {
-            monitors.append(flagsMonitor)
         }
 
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -167,7 +121,6 @@ public final class InputMonitor: @unchecked Sendable {
         }
 
         stateLock.lock()
-        _isMouseButtonDown = false
         expectedActivationPID = nil
         stateLock.unlock()
     }
