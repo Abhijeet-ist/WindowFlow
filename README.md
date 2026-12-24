@@ -47,6 +47,8 @@ Options:
 - `--debug`: Build a debug bundle instead of release.
 - `--no-open`: Build, test, and install without launching afterward.
 
+If your user account does not have write access to `/Applications` (or the existing bundle is root-owned), the script automatically uses `sudo` for the install step and will prompt for your administrator password. If a running `WindowFlow` process does not exit after being asked to stop, the script aborts without replacing the bundle.
+
 To package `dist/WindowFlow.app` only (without testing or copying to `/Applications`):
 
 ```bash
