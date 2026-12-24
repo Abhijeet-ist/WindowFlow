@@ -41,7 +41,7 @@ Prebuilt and local builds of WindowFlow are currently **ad-hoc signed** (`--sign
 | Pointer position | `InputMonitor.swift` | Screen coordinates (`NSEvent.mouseLocation`) while monitoring is active | Never stored |
 | Typing guard | `InputMonitor.swift` | **Only** the monotonic timestamp (`ProcessInfo.processInfo.systemUptime`) of `.keyDown` events (monitor unregistered when typing guard is off) | Last timestamp in memory only |
 | Mouse button & modifier keys | `InputMonitor.swift` | Live button/modifier flags (`NSEvent.pressedMouseButtons`, `CGEventSource.flagsState`) | Never stored |
-| Active app & window | `WindowService.swift` | PID, bundle ID, app name, bounds, window title (fetched lazily only while Inspector is open) | Last 250 decisions in memory only |
+| Active app & window | `WindowService.swift` | PID, bundle ID, app name, bounds, and window title read during hover inspection | Last 250 decisions in memory only |
 | Decision log | `DecisionLog.swift` | Timestamp, outcome, reason, app/window metadata, latency | **In-memory ring buffer only** (250 entries; cleared on quit or **Clear**) |
 | Settings & rules | `SettingsStore.swift` | Enabled state, delay, thresholds, guard toggles, per-app rules | Local JSON file (below) |
 
