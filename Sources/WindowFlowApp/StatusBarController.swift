@@ -9,7 +9,7 @@ import WindowFlowMac
 /// - Single left-click toggles WindowFlow ON/OFF
 /// - Double left-click (or right-click / Control-click) opens the dropdown menu
 @MainActor
-final class StatusBarController: NSObject, NSMenuDelegate {
+final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
     private let coordinator: AppCoordinator
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
@@ -22,6 +22,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let activeIcon: NSImage
     private let inactiveIcon: NSImage
     private let warningIcon: NSImage
+    private var lastRenderedIconState: AppCoordinator.StatusIconState?
 
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
@@ -96,7 +97,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     private func showMenu() {
-        rebuildMenu()
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
         // Detach immediately so future single/double clicks route back to our action handler
@@ -107,12 +107,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     private func observeCoordinator() {
         withObservationTracking {
+            // Only track icon state; menu contents are rebuilt lazily in menuNeedsUpdate(_:).
             _ = coordinator.statusIconState
-            _ = coordinator.statusSummary
-            _ = coordinator.frontmostAppName
-            _ = coordinator.settings.enabled
-            _ = coordinator.settings.pausedUntil
-            _ = coordinator.isAccessibilityTrusted
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -124,7 +120,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     private func updateIcon() {
         guard let button = statusItem.button else { return }
-        switch coordinator.statusIconState {
+        let state = coordinator.statusIconState
+        guard state != lastRenderedIconState else { return }
+        lastRenderedIconState = state
+
+        switch state {
         case .active:
             button.image = activeIcon
             button.appearsDisabled = false
@@ -143,6 +143,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     // MARK: - Dynamic Menu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        coordinator.recheckAccessibility()
         rebuildMenu()
     }
 
@@ -262,6 +263,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             window.minSize = NSSize(width: 680, height: 460)
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.isReleasedWhenClosed = false
+            window.delegate = self
             window.center()
             settingsWindow = window
         }
@@ -281,11 +283,26 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             window.setContentSize(NSSize(width: 560, height: 470))
             window.styleMask = [.titled, .closable, .miniaturizable]
             window.isReleasedWhenClosed = false
+            window.delegate = self
             window.center()
             onboardingWindow = window
         }
         onboardingWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow else { return }
+        if closing === settingsWindow {
+            coordinator.setInspectorVisible(false)
+            closing.delegate = nil
+            closing.contentViewController = nil
+            settingsWindow = nil
+        } else if closing === onboardingWindow {
+            closing.delegate = nil
+            closing.contentViewController = nil
+            onboardingWindow = nil
+        }
     }
 
     @objc private func quitApp() {

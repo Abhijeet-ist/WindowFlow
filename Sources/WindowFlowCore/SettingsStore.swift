@@ -1,24 +1,28 @@
 import Foundation
 
 /// Loads and persists `WindowFlowSettings` as a single versioned JSON file.
+/// `@unchecked Sendable`: `fileURL` is immutable and encoders/decoders are created per call;
+/// only the immutable `FileManager` reference prevents compiler-verified `Sendable` conformance.
 public final class SettingsStore: @unchecked Sendable {
     public let fileURL: URL
-    private let encoder: JSONEncoder
-    private let decoder: JSONDecoder
     private let fileManager: FileManager
 
     public init(fileURL: URL = SettingsStore.defaultFileURL(), fileManager: FileManager = .default) {
         self.fileURL = fileURL
         self.fileManager = fileManager
+    }
 
+    private func makeEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        self.encoder = encoder
+        return encoder
+    }
 
+    private func makeDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        self.decoder = decoder
+        return decoder
     }
 
     public static func defaultFileURL() -> URL {
@@ -35,7 +39,7 @@ public final class SettingsStore: @unchecked Sendable {
         }
         do {
             let data = try Data(contentsOf: fileURL)
-            var settings = try decoder.decode(WindowFlowSettings.self, from: data)
+            var settings = try makeDecoder().decode(WindowFlowSettings.self, from: data)
             if settings.schemaVersion < WindowFlowSettings.currentSchemaVersion {
                 settings.schemaVersion = WindowFlowSettings.currentSchemaVersion
                 try? save(settings)
@@ -53,16 +57,16 @@ public final class SettingsStore: @unchecked Sendable {
         if !fileManager.fileExists(atPath: dir.path) {
             try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        let data = try encoder.encode(toSave)
+        let data = try makeEncoder().encode(toSave)
         try data.write(to: fileURL, options: .atomic)
     }
 
     public func exportJSON(_ settings: WindowFlowSettings) throws -> Data {
-        try encoder.encode(settings)
+        try makeEncoder().encode(settings)
     }
 
     public func importJSON(_ data: Data) throws -> WindowFlowSettings {
-        var settings = try decoder.decode(WindowFlowSettings.self, from: data)
+        var settings = try makeDecoder().decode(WindowFlowSettings.self, from: data)
         settings.schemaVersion = WindowFlowSettings.currentSchemaVersion
         return settings
     }

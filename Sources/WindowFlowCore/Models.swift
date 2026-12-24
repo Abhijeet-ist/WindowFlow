@@ -10,9 +10,13 @@ public struct PointerPoint: Equatable, Hashable, Sendable, Codable {
     }
 
     public func distance(to other: PointerPoint) -> Double {
+        distanceSquared(to: other).squareRoot()
+    }
+
+    public func distanceSquared(to other: PointerPoint) -> Double {
         let dx = x - other.x
         let dy = y - other.y
-        return (dx * dx + dy * dy).squareRoot()
+        return dx * dx + dy * dy
     }
 }
 
@@ -247,6 +251,25 @@ public struct WindowFlowSettings: Equatable, Sendable, Codable {
         if let pausedUntil, pausedUntil > now { return true }
         return false
     }
+
+    /// Seconds remaining until a timed pause expires, or `nil` if manually disabled or not paused.
+    public func remainingPauseInterval(at now: Date) -> TimeInterval? {
+        guard enabled, let pausedUntil, pausedUntil > now else { return nil }
+        return pausedUntil.timeIntervalSince(now)
+    }
+
+    /// Shortest delay (in ms) that could trigger a switch, accounting for non-excluded per-app custom delays.
+    public var initialDwellDelayMs: Int {
+        let global = max(0, hoverDelayMs)
+        let shortestCustom = appRules
+            .lazy
+            .filter { !$0.excluded }
+            .compactMap(\.customDelayMs)
+            .map { max(0, $0) }
+            .min()
+        guard let shortestCustom else { return global }
+        return min(global, shortestCustom)
+    }
 }
 
 public enum BusyReason: String, Equatable, Hashable, Sendable, Codable {
@@ -258,11 +281,117 @@ public enum BusyReason: String, Equatable, Hashable, Sendable, Codable {
     case fullScreenActive
 }
 
+public struct WindowBounds: Equatable, Hashable, Sendable, Codable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    public func contains(_ point: PointerPoint, tolerance: Double = 0) -> Bool {
+        point.x >= x - tolerance &&
+        point.x <= x + width + tolerance &&
+        point.y >= y - tolerance &&
+        point.y <= y + height + tolerance
+    }
+
+    public func approximatelyEquals(_ other: WindowBounds, tolerance: Double = 2.0) -> Bool {
+        abs(x - other.x) <= tolerance &&
+        abs(y - other.y) <= tolerance &&
+        abs(width - other.width) <= tolerance &&
+        abs(height - other.height) <= tolerance
+    }
+}
+
+public struct WindowMatchQuery: Equatable, Sendable {
+    public var pid: Int32
+    public var bounds: WindowBounds?
+    public var title: String?
+
+    public init(pid: Int32, bounds: WindowBounds?, title: String?) {
+        self.pid = pid
+        self.bounds = bounds
+        self.title = title
+    }
+}
+
+public struct WindowMatchCandidate: Equatable, Sendable {
+    public var index: Int
+    public var pid: Int32
+    public var bounds: WindowBounds?
+    public var title: String?
+
+    public init(index: Int, pid: Int32, bounds: WindowBounds?, title: String?) {
+        self.index = index
+        self.pid = pid
+        self.bounds = bounds
+        self.title = title
+    }
+}
+
+/// Public-API window matcher used to correlate CoreGraphics and Accessibility windows
+/// by PID, position, size, and title. Returns `nil` when ambiguous — never falls back to `first`.
+public enum WindowMatcher {
+    public static func bestMatchIndex(
+        query: WindowMatchQuery,
+        candidates: [WindowMatchCandidate],
+        tolerance: Double = 2.0
+    ) -> Int? {
+        let samePID = candidates.filter { $0.pid == query.pid }
+        guard !samePID.isEmpty else { return nil }
+
+        let normalizedTitle = query.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasTitle = normalizedTitle.map { !$0.isEmpty } ?? false
+
+        if let targetBounds = query.bounds {
+            let boundsMatches = samePID.filter { candidate in
+                candidate.bounds?.approximatelyEquals(targetBounds, tolerance: tolerance) == true
+            }
+            if boundsMatches.count == 1 {
+                return boundsMatches[0].index
+            }
+            if boundsMatches.count > 1 {
+                if hasTitle, let title = normalizedTitle {
+                    let exactTitle = boundsMatches.filter {
+                        $0.title?.trimmingCharacters(in: .whitespacesAndNewlines) == title
+                    }
+                    if exactTitle.count == 1 {
+                        return exactTitle[0].index
+                    }
+                }
+                return nil
+            }
+        }
+
+        if hasTitle, let title = normalizedTitle {
+            let titleMatches = samePID.filter {
+                $0.title?.trimmingCharacters(in: .whitespacesAndNewlines) == title
+            }
+            if titleMatches.count == 1 {
+                return titleMatches[0].index
+            }
+        }
+
+        if query.bounds == nil && samePID.count == 1 {
+            return samePID[0].index
+        }
+
+        return nil
+    }
+}
+
 public struct EnvironmentSnapshot: Equatable, Sendable {
     public var pointer: PointerPoint
     public var windowUnderPointer: WindowIdentifier?
     public var frontmostPID: Int32?
     public var frontmostAppName: String?
+    public var frontmostWindowKey: String?
     public var isPauseKeyHeld: Bool
     public var isMouseButtonDown: Bool
     public var lastKeystrokeTime: TimeInterval?
@@ -278,6 +407,7 @@ public struct EnvironmentSnapshot: Equatable, Sendable {
         windowUnderPointer: WindowIdentifier?,
         frontmostPID: Int32? = nil,
         frontmostAppName: String? = nil,
+        frontmostWindowKey: String? = nil,
         isPauseKeyHeld: Bool = false,
         isMouseButtonDown: Bool = false,
         lastKeystrokeTime: TimeInterval? = nil,
@@ -292,6 +422,7 @@ public struct EnvironmentSnapshot: Equatable, Sendable {
         self.windowUnderPointer = windowUnderPointer
         self.frontmostPID = frontmostPID
         self.frontmostAppName = frontmostAppName
+        self.frontmostWindowKey = frontmostWindowKey
         self.isPauseKeyHeld = isPauseKeyHeld
         self.isMouseButtonDown = isMouseButtonDown
         self.lastKeystrokeTime = lastKeystrokeTime
@@ -340,9 +471,7 @@ public enum DecisionReason: Equatable, Hashable, Sendable, Codable {
         case .disabled:
             return "WindowFlow is turned off"
         case .pausedUntil(let date):
-            let formatter = DateFormatter()
-            formatter.timeStyle = .short
-            return "Paused until \(formatter.string(from: date))"
+            return "Paused until \(date.formatted(date: .omitted, time: .shortened))"
         case .pauseKeyHeld:
             return "Pause key is held"
         case .accessibilityMissing:
@@ -472,4 +601,29 @@ public enum EngineAction: Equatable, Sendable {
         configuredDelayMs: Int,
         timerFiredAt: TimeInterval
     )
+}
+
+/// Guards a single reused dwell timer so stale callbacks queued just before
+/// cancellation or re-arming never trigger an outdated evaluation.
+public struct DwellTimerGate: Equatable, Sendable {
+    public private(set) var scheduledFireNanoseconds: UInt64?
+
+    public init() {}
+
+    public mutating func arm(fireAtNanoseconds: UInt64) {
+        scheduledFireNanoseconds = fireAtNanoseconds
+    }
+
+    public mutating func cancel() {
+        scheduledFireNanoseconds = nil
+    }
+
+    /// Returns `true` and disarms if a deadline is currently armed and reached.
+    public mutating func consumeIfDue(nowNanoseconds: UInt64) -> Bool {
+        guard let fireAt = scheduledFireNanoseconds, nowNanoseconds >= fireAt else {
+            return false
+        }
+        scheduledFireNanoseconds = nil
+        return true
+    }
 }

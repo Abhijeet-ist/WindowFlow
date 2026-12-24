@@ -43,12 +43,13 @@ while i < args.count {
 
 let service = WindowService()
 let trusted = WindowService.isAccessibilityTrusted()
-let windows = service.listStandardWindows()
+let windowTargets = service.listStandardWindowTargets()
 
 print("WindowFlow Stage 0 Probe")
 print("Accessibility trusted: \(trusted ? "YES" : "NO")")
-print("Candidate apps (\(windows.count)):")
-for win in windows {
+print("Candidate apps (\(windowTargets.count)):")
+for target in windowTargets {
+    let win = target.identifier
     let title = win.windowTitle.map { " — \($0)" } ?? ""
     print("  • \(win.appName) (pid \(win.pid), \(win.bundleIdentifier ?? "no-bundle-id"))\(title)")
 }
@@ -63,12 +64,12 @@ guard trusted else {
     exit(1)
 }
 
-guard windows.count >= 2 else {
+guard windowTargets.count >= 2 else {
     print("\nNeed at least 2 open regular apps with visible windows to run switch trials.")
     exit(1)
 }
 
-let targetApps = Array(windows.prefix(4))
+let targetApps = Array(windowTargets.prefix(4))
 print("\nRunning \(trials) raise-and-activate trials across \(targetApps.count) apps...")
 
 var successes = 0
@@ -78,9 +79,10 @@ var failureReasons: [String] = []
 let originalFront = NSWorkspace.shared.frontmostApplication
 
 for trial in 0..<trials {
-    let target = targetApps[trial % targetApps.count]
+    let entry = targetApps[trial % targetApps.count]
+    let target = entry.identifier
     let start = ProcessInfo.processInfo.systemUptime
-    let result = service.raiseAndActivate(target: target)
+    let result = service.raiseAndActivate(target: target, targetBounds: entry.bounds)
     let elapsedMs = (ProcessInfo.processInfo.systemUptime - start) * 1000.0
 
     switch result {

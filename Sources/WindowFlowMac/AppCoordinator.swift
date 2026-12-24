@@ -17,6 +17,8 @@ public final class AppCoordinator {
     public private(set) var isMonitoring: Bool = false
     public private(set) var pickerCountdown: Int?
     public private(set) var lastStatusMessage: String?
+    @ObservationIgnored
+    public private(set) var isInspectorVisible: Bool = false
 
     public let decisionLog = DecisionLog(capacity: 250)
     public let settingsStore: SettingsStore
@@ -25,19 +27,53 @@ public final class AppCoordinator {
     public let inputMonitor = InputMonitor()
 
     private var dwellTimer: DispatchSourceTimer?
+    private var dwellTimerGate = DwellTimerGate()
     private var permissionTimer: Timer?
     private var pickerTimer: Timer?
+    private var pauseExpiryTimer: DispatchSourceTimer?
+    private var wakeObserver: NSObjectProtocol?
+    private var activationObserver: NSObjectProtocol?
+    private var terminationObserver: NSObjectProtocol?
+    private var accessibilityNotificationObserver: NSObjectProtocol?
+    private var screenParametersObserver: NSObjectProtocol?
+    private let settingsIOQueue = DispatchQueue(label: "com.windowflow.settings-io", qos: .utility)
+    private var pendingSaveWorkItem: DispatchWorkItem?
+    private var pendingSettingsSnapshot: WindowFlowSettings?
 
     public init(settingsStore: SettingsStore = SettingsStore()) {
         self.settingsStore = settingsStore
         self.settings = settingsStore.load()
         self.isAccessibilityTrusted = WindowService.isAccessibilityTrusted()
         self.inputMonitor.pauseKey = settings.pauseKey
+        self.inputMonitor.typingGuardEnabled = settings.typingGuardEnabled
 
         refreshFrontmostApp()
         configureCallbacks()
-        startPermissionWatcher()
+        observeWorkspaceAndAccessibility()
+        syncPermissionWatcher()
         syncMonitoringState()
+    }
+
+    isolated deinit {
+        pendingSaveWorkItem?.cancel()
+        dwellTimer?.cancel()
+        permissionTimer?.invalidate()
+        pauseExpiryTimer?.cancel()
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+        if let activationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
+        }
+        if let terminationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(terminationObserver)
+        }
+        if let accessibilityNotificationObserver {
+            DistributedNotificationCenter.default().removeObserver(accessibilityNotificationObserver)
+        }
+        if let screenParametersObserver {
+            NotificationCenter.default.removeObserver(screenParametersObserver)
+        }
     }
 
     public enum StatusIconState: Equatable, Sendable {
@@ -79,9 +115,7 @@ public final class AppCoordinator {
             return "Turned off"
         }
         if let pausedUntil = settings.pausedUntil, pausedUntil > Date() {
-            let formatter = DateFormatter()
-            formatter.timeStyle = .short
-            return "Paused until \(formatter.string(from: pausedUntil))"
+            return "Paused until \(pausedUntil.formatted(date: .omitted, time: .shortened))"
         }
         return "Active · \(settings.hoverDelayMs) ms delay"
     }
@@ -91,12 +125,51 @@ public final class AppCoordinator {
     public func updateSettings(_ mutate: (inout WindowFlowSettings) -> Void) {
         mutate(&settings)
         inputMonitor.pauseKey = settings.pauseKey
-        do {
-            try settingsStore.save(settings)
-        } catch {
-            lastStatusMessage = "Could not save settings: \(error.localizedDescription)"
-        }
+        inputMonitor.typingGuardEnabled = settings.typingGuardEnabled
+        scheduleSettingsSave(settings)
         syncMonitoringState()
+    }
+
+    private func scheduleSettingsSave(_ snapshot: WindowFlowSettings) {
+        pendingSettingsSnapshot = snapshot
+        pendingSaveWorkItem?.cancel()
+
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pendingSaveWorkItem = nil
+                guard let toSave = self.pendingSettingsSnapshot else { return }
+                self.pendingSettingsSnapshot = nil
+                let store = self.settingsStore
+                self.settingsIOQueue.async { [weak self] in
+                    do {
+                        try store.save(toSave)
+                    } catch {
+                        let message = "Could not save settings: \(error.localizedDescription)"
+                        DispatchQueue.main.async { [weak self] in
+                            self?.lastStatusMessage = message
+                        }
+                    }
+                }
+            }
+        }
+        pendingSaveWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(300), execute: item)
+    }
+
+    /// Synchronously flushes any debounced settings save onto the serial I/O queue.
+    /// Call from `applicationWillTerminate` so pending changes are persisted without reordering.
+    public func flushPendingSettingsSave() {
+        pendingSaveWorkItem?.cancel()
+        pendingSaveWorkItem = nil
+        let toSave = pendingSettingsSnapshot
+        pendingSettingsSnapshot = nil
+        let store = settingsStore
+        settingsIOQueue.sync {
+            if let toSave {
+                try? store.save(toSave)
+            }
+        }
     }
 
     public func applyPreset(_ preset: DelayPreset) {
@@ -216,17 +289,32 @@ public final class AppCoordinator {
     }
 
     public func recheckAccessibility() {
-        let trusted = WindowService.isAccessibilityTrusted()
+        applyAccessibilityTrust(WindowService.isAccessibilityTrusted())
+    }
+
+    private func applyAccessibilityTrust(_ trusted: Bool) {
         if trusted != isAccessibilityTrusted {
             isAccessibilityTrusted = trusted
             if !trusted {
                 recordEntry(DecisionEntry(outcome: .skipped, reason: .accessibilityMissing))
             }
+            syncPermissionWatcher()
             syncMonitoringState()
+        } else {
+            syncPermissionWatcher()
         }
     }
 
     // MARK: - Inspector Actions
+
+    public func setInspectorVisible(_ visible: Bool) {
+        isInspectorVisible = visible
+        if visible {
+            recentEntries = decisionLog.entries
+        } else if !recentEntries.isEmpty {
+            recentEntries = []
+        }
+    }
 
     public func clearLog() {
         decisionLog.clear()
@@ -248,19 +336,16 @@ public final class AppCoordinator {
     // MARK: - Internal Wiring
 
     private func configureCallbacks() {
-        inputMonitor.onPointerMoved = { [weak self] _, timestamp in
-            guard let self else { return }
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let point = NSEvent.mouseLocation
-                let cg = WindowService.cgPoint(fromAppKitScreenPoint: point)
-                let action = self.engine.handlePointerMoved(
-                    to: PointerPoint(x: Double(cg.x), y: Double(cg.y)),
-                    timestamp: timestamp,
-                    settings: self.settings,
-                    now: Date()
-                )
-                self.handleEngineAction(action)
+        // NSEvent global monitor callbacks registered on the main run loop execute on the main thread.
+        inputMonitor.onPointerMoved = { [weak self] point, timestamp in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.handlePointerMoved(appKitPoint: point, timestamp: timestamp)
+                }
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.handlePointerMoved(appKitPoint: point, timestamp: timestamp)
+                }
             }
         }
 
@@ -269,6 +354,7 @@ public final class AppCoordinator {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.refreshFrontmostApp()
+                guard self.settings.respectKeyboardSwitching else { return }
                 let mouse = NSEvent.mouseLocation
                 self.windowService.queue.async { [weak self] in
                     let pointerWindow = self?.windowService.findWindowUnderPointer(appKitPoint: mouse)
@@ -280,13 +366,101 @@ public final class AppCoordinator {
         }
     }
 
-    private func startPermissionWatcher() {
-        permissionTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+    private func handlePointerMoved(appKitPoint: NSPoint, timestamp: TimeInterval) {
+        let cg = WindowService.cgPoint(fromAppKitScreenPoint: appKitPoint)
+        let now = settings.pausedUntil != nil ? Date() : .distantPast
+        let action = engine.handlePointerMoved(
+            to: PointerPoint(x: Double(cg.x), y: Double(cg.y)),
+            timestamp: timestamp,
+            settings: settings,
+            now: now
+        )
+        handleEngineAction(action)
+    }
+
+    private func syncPermissionWatcher() {
+        if isAccessibilityTrusted {
+            permissionTimer?.invalidate()
+            permissionTimer = nil
+            return
+        }
+        guard permissionTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
                 self?.recheckAccessibility()
-                self?.refreshFrontmostApp()
             }
         }
+        timer.tolerance = 0.3
+        RunLoop.main.add(timer, forMode: .common)
+        permissionTimer = timer
+    }
+
+    private func observeWorkspaceAndAccessibility() {
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+
+        wakeObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.recheckAccessibility()
+                self?.syncMonitoringState()
+            }
+        }
+
+        // Always-on activation observer replaces 1.5s frontmost-app polling and
+        // immediately catches Accessibility changes when returning from System Settings.
+        activationObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let app {
+                    self.frontmostAppName = app.localizedName ?? "—"
+                    self.frontmostBundleID = app.bundleIdentifier
+                } else {
+                    self.refreshFrontmostApp()
+                }
+                self.recheckAccessibility()
+            }
+        }
+
+        // Always-on termination observer evicts PID -> bundleID cache entries (PIDs are reused).
+        terminationObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                return
+            }
+            let pid = app.processIdentifier
+            self?.windowService.evictCachedPID(pid)
+        }
+
+        // Supplementary hint only; never relied on alone.
+        accessibilityNotificationObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.accessibility.api"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.recheckAccessibility()
+            }
+        }
+
+        screenParametersObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            WindowService.refreshPrimaryDisplayHeight()
+        }
+        WindowService.refreshPrimaryDisplayHeight()
     }
 
     private func refreshFrontmostApp() {
@@ -295,8 +469,15 @@ public final class AppCoordinator {
         frontmostBundleID = front?.bundleIdentifier
     }
 
-    private func syncMonitoringState() {
-        let shouldMonitor = isAccessibilityTrusted && settings.enabled && !isCurrentlyPaused
+    private func syncMonitoringState(now: Date = Date()) {
+        if settings.enabled, let pausedUntil = settings.pausedUntil, pausedUntil <= now {
+            settings.pausedUntil = nil
+            scheduleSettingsSave(settings)
+        }
+
+        syncPauseExpiryTimer(now: now)
+
+        let shouldMonitor = isAccessibilityTrusted && settings.enabled && !settings.isPaused(at: now)
         if shouldMonitor && !isMonitoring {
             inputMonitor.start()
             isMonitoring = true
@@ -307,67 +488,189 @@ public final class AppCoordinator {
         }
     }
 
-    private func handleEngineAction(_ action: EngineAction) {
+    private func syncPauseExpiryTimer(now: Date) {
+        pauseExpiryTimer?.cancel()
+        pauseExpiryTimer = nil
+
+        guard let remaining = settings.remainingPauseInterval(at: now) else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(wallDeadline: .now() + remaining, leeway: .seconds(1))
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                self?.pauseExpiryTimer = nil
+                self?.syncMonitoringState()
+            }
+        }
+        pauseExpiryTimer = timer
+        timer.resume()
+    }
+
+    private func handleEngineAction(
+        _ action: EngineAction,
+        targetBounds: WindowBounds? = nil,
+        targetToken: UInt64? = nil
+    ) {
         switch action {
         case .none:
-            break
+            releaseTargetToken(targetToken)
         case .cancelTimer:
+            releaseTargetToken(targetToken)
             cancelDwellTimer()
         case .scheduleTimer(let afterMs):
+            releaseTargetToken(targetToken)
             scheduleDwellTimer(afterMs: afterMs)
         case .performSwitch(let target, let configuredDelayMs, let timerFiredAt):
-            executeSwitch(target: target, configuredDelayMs: configuredDelayMs, timerFiredAt: timerFiredAt)
+            executeSwitch(
+                target: target,
+                configuredDelayMs: configuredDelayMs,
+                timerFiredAt: timerFiredAt,
+                targetBounds: targetBounds,
+                targetToken: targetToken
+            )
+        }
+    }
+
+    private func releaseTargetToken(_ token: UInt64?) {
+        guard let token else { return }
+        windowService.queue.async { [weak self] in
+            self?.windowService.releaseCapturedTarget(token: token)
         }
     }
 
     private func scheduleDwellTimer(afterMs: Int) {
-        cancelDwellTimer()
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        let delay = DispatchTime.now() + .milliseconds(max(1, afterMs))
-        timer.schedule(deadline: delay)
-        timer.setEventHandler { [weak self] in
-            self?.dwellTimer = nil
-            self?.evaluateNow()
+        let timer: DispatchSourceTimer
+        if let existing = dwellTimer {
+            timer = existing
+        } else {
+            let created = DispatchSource.makeTimerSource(queue: .main)
+            created.setEventHandler { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    guard self.dwellTimerGate.consumeIfDue(nowNanoseconds: DispatchTime.now().uptimeNanoseconds) else {
+                        return
+                    }
+                    self.evaluateNow()
+                }
+            }
+            created.resume()
+            dwellTimer = created
+            timer = created
         }
-        dwellTimer = timer
-        timer.resume()
+
+        let deadline = DispatchTime.now() + .milliseconds(max(1, afterMs))
+        dwellTimerGate.arm(fireAtNanoseconds: deadline.uptimeNanoseconds)
+        timer.schedule(deadline: deadline, repeating: .never, leeway: .milliseconds(5))
     }
 
     private func cancelDwellTimer() {
-        dwellTimer?.cancel()
-        dwellTimer = nil
+        dwellTimerGate.cancel()
+        dwellTimer?.schedule(deadline: .distantFuture, repeating: .never)
     }
 
     private func evaluateNow() {
-        let mouse = NSEvent.mouseLocation
+        let now = Date()
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        let trusted = WindowService.isAccessibilityTrusted()
+        applyAccessibilityTrust(trusted)
+
         let pauseHeld = inputMonitor.isPauseKeyHeld
         let buttonDown = inputMonitor.isMouseButtonDown
         let lastKey = inputMonitor.lastKeystrokeTime
         let settingsCopy = settings
-        let now = Date()
 
+        // Stage A (Main thread, 0 CG / 0 AX IPC)
+        if let localEntry = engine.evaluateLocalStage(
+            accessibilityTrusted: trusted,
+            isPauseKeyHeld: pauseHeld,
+            isMouseButtonDown: buttonDown,
+            lastKeystrokeTime: lastKey,
+            timestamp: timestamp,
+            settings: settingsCopy,
+            now: now,
+            frontmostAppName: frontmostAppName
+        ) {
+            recordEntry(localEntry)
+            return
+        }
+
+        let fetchTitle = isInspectorVisible
+        let mouse = NSEvent.mouseLocation
+
+        // Stage B (Background serial queue, CG only, 0 AX IPC)
         windowService.queue.async { [weak self] in
             guard let self else { return }
-            let snapshot = self.windowService.captureSnapshot(
+            let cg = self.windowService.inspectCoreGraphics(
                 appKitPoint: mouse,
-                isPauseKeyHeld: pauseHeld,
-                isMouseButtonDown: buttonDown,
-                lastKeystrokeTime: lastKey
+                checkMenuGuard: settingsCopy.menuGuardEnabled
             )
-            let timestamp = ProcessInfo.processInfo.systemUptime
+            let cgTimestamp = ProcessInfo.processInfo.systemUptime
 
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let result = self.engine.evaluate(
-                    snapshot: snapshot,
-                    timestamp: timestamp,
+                let cgResult = self.engine.evaluateCoreGraphicsStage(
+                    CoreGraphicsStageInput(
+                        windowUnderPointer: cg.window,
+                        frontmostPID: cg.frontmostPID,
+                        frontmostAppName: cg.frontmostAppName,
+                        isMenuOpen: cg.isMenuOpen,
+                        isSpotlightOpen: cg.isSpotlightOpen,
+                        isMissionControlActive: cg.isMissionControlActive
+                    ),
+                    timestamp: cgTimestamp,
                     settings: settingsCopy,
                     now: now
                 )
-                if let entry = result.entry {
-                    self.recordEntry(entry)
+
+                switch cgResult {
+                case .blocked(let entry):
+                    if let entry { self.recordEntry(entry) }
+                case .wait(let afterMs, let entry):
+                    if let entry { self.recordEntry(entry) }
+                    self.scheduleDwellTimer(afterMs: afterMs)
+                case .continueToAccessibility(let target, let effectiveDelayMs, let rule):
+                    // Stage C (Background serial queue, AX only for enabled guards)
+                    self.windowService.queue.async { [weak self] in
+                        guard let self else { return }
+                        let ax = self.windowService.inspectAccessibility(
+                            target: target,
+                            targetBounds: cg.bounds,
+                            cgPoint: cg.cgPoint,
+                            frontmostPID: cg.frontmostPID,
+                            menuGuardEnabled: settingsCopy.menuGuardEnabled,
+                            pauseInFullScreen: settingsCopy.pauseInFullScreen,
+                            fetchTitle: fetchTitle
+                        )
+                        let axTimestamp = ProcessInfo.processInfo.systemUptime
+
+                        var enrichedTarget = target
+                        if let title = ax.resolvedTitle {
+                            enrichedTarget.windowTitle = title
+                        }
+
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            let final = self.engine.evaluateAccessibilityStage(
+                                ax.stageInput,
+                                target: enrichedTarget,
+                                effectiveDelayMs: effectiveDelayMs,
+                                rule: rule,
+                                frontmostPID: cg.frontmostPID,
+                                frontmostAppName: cg.frontmostAppName,
+                                timestamp: axTimestamp,
+                                settings: settingsCopy,
+                                now: now
+                            )
+                            if let entry = final.entry {
+                                self.recordEntry(entry)
+                            }
+                            self.handleEngineAction(
+                                final.action,
+                                targetBounds: cg.bounds,
+                                targetToken: ax.targetToken
+                            )
+                        }
+                    }
                 }
-                self.handleEngineAction(result.action)
             }
         }
     }
@@ -375,14 +678,20 @@ public final class AppCoordinator {
     private func executeSwitch(
         target: WindowIdentifier,
         configuredDelayMs: Int,
-        timerFiredAt: TimeInterval
+        timerFiredAt: TimeInterval,
+        targetBounds: WindowBounds? = nil,
+        targetToken: UInt64? = nil
     ) {
         let frontBefore = frontmostAppName
         inputMonitor.expectWindowFlowActivation(pid: target.pid)
 
         windowService.queue.async { [weak self] in
             guard let self else { return }
-            let result = self.windowService.raiseAndActivate(target: target)
+            let result = self.windowService.raiseAndActivate(
+                target: target,
+                targetBounds: targetBounds,
+                targetToken: targetToken
+            )
             let completedAt = ProcessInfo.processInfo.systemUptime
 
             Task { @MainActor [weak self] in
@@ -403,6 +712,8 @@ public final class AppCoordinator {
 
     private func recordEntry(_ entry: DecisionEntry) {
         decisionLog.append(entry)
-        recentEntries = decisionLog.entries
+        if isInspectorVisible {
+            recentEntries = decisionLog.entries
+        }
     }
 }

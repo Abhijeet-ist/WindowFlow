@@ -107,7 +107,7 @@ Most hover-to-focus tools switch windows the moment your cursor brushes past the
   <img src="docs/images/architecture-flow.jpg" width="900" alt="WindowFlow 7-step decision engine flow diagram" />
 </p>
 
-All window inspection and raising runs on a dedicated background serial queue (`com.windowflow.window-service`) with a `0.15s` Accessibility messaging timeout so a hung app never freezes WindowFlow.
+All window inspection and raising runs on a dedicated background serial queue (`com.windowflow.window-service`) with a `0.15s` Accessibility messaging timeout so a hung app never freezes WindowFlow. Each dwell evaluation runs in three stages (**Local → CoreGraphics → Accessibility**) so disabled guards, drags, typing, exclusions, and system surfaces short-circuit before making unnecessary cross-process Accessibility calls. Window titles and Inspector snapshots are fetched/published lazily while the Inspector is visible.
 
 ---
 
@@ -173,7 +173,7 @@ macOS sandboxes window inspection and raising across apps. Without Accessibility
 3. In **System Settings → Privacy & Security → Accessibility**, toggle **WindowFlow** on.
 4. WindowFlow detects the change automatically and begins monitoring — no restart needed.
 
-If permission is later revoked, WindowFlow pauses monitoring, switches its menu bar icon to the warning triangle, and offers a one-click jump back to System Settings.
+If permission is later revoked, WindowFlow stops monitoring on the next app switch, dwell check, wake, or menu open, switches its menu bar icon to the warning triangle, and offers a one-click jump back to System Settings. Once trusted, permission polling stops until trust is lost again.
 
 ---
 
@@ -181,13 +181,13 @@ If permission is later revoked, WindowFlow pauses monitoring, switches its menu 
 
 WindowFlow is designed to stay completely local to your Mac:
 
-- **No keystroke recording** — `InputMonitor` uses `NSEvent` global `.keyDown` monitors strictly to store the **timestamp** of your last keypress (for the typing guard). Key characters, modifiers typed in text, and clipboard contents are never read, stored, or logged.
+- **No keystroke recording** — When the typing guard is enabled, `InputMonitor` registers a global `.keyDown` monitor strictly to store the **timestamp** of your last keypress (unregistered whenever the typing guard is turned off). Mouse button and pause modifier state are queried live without background monitors. Key characters and clipboard contents are never read, stored, or logged.
 - **No analytics, telemetry, or network calls** — Nothing leaves your Mac. WindowFlow contains no networking layer or tracking SDKs.
-- **Local settings storage** — Configuration and per-app rules are saved as a single versioned, human-readable JSON file at:
+- **Local settings storage** — Configuration and per-app rules are saved as a single versioned, human-readable JSON file (debounced off the main thread on a serial I/O queue and flushed on quit) at:
   ```text
   ~/Library/Application Support/WindowFlow/settings.json
   ```
-- **In-memory Inspector log** — The Inspector keeps only the most recent 250 decisions in memory (`DecisionLog`). Nothing is written to disk unless you click **Copy Report** yourself.
+- **In-memory Inspector log** — The Inspector keeps only the most recent 250 decisions in an O(1) in-memory ring buffer (`DecisionLog`). Nothing is written to disk unless you click **Copy Report** yourself.
 - **Public APIs only** — No private macOS frameworks, no kernel extensions, and no SIP changes required.
 - **Transparent local signing** — `scripts/release.sh` ad-hoc signs builds with the identifier `com.windowflow.app` to preserve a valid local code seal.
 
