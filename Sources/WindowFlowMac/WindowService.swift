@@ -610,7 +610,9 @@ public final class WindowService: @unchecked Sendable {
         // Also make it main window when supported so multi-window apps focus the right one
         AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
 
-        let activated = app.activate(options: [])
+        // Only call app.activate() when switching from another app; calling it when the app
+        // is already frontmost is unnecessary and can disturb window z-order.
+        let activated = wasSameAppFrontmost ? true : app.activate(options: [])
 
         // Verify frontmost app (and focused window when switching within the same app)
         let deadline = Date().addingTimeInterval(0.045)
