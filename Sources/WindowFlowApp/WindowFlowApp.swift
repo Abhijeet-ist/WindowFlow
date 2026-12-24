@@ -1,18 +1,17 @@
 import AppKit
-import SwiftUI
 import WindowFlowCore
 import WindowFlowMac
 
 @main
-struct WindowFlowApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+@MainActor
+final class WindowFlowMain {
+    private static let delegate = AppDelegate()
 
-    var body: some Scene {
-        // Keep a silent Settings scene placeholder; all windows and the menu bar
-        // item are managed by StatusBarController for exact single/double-click control.
-        Settings {
-            EmptyView()
-        }
+    static func main() {
+        let app = NSApplication.shared
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
     }
 }
 
@@ -23,8 +22,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusBarController = StatusBarController(coordinator: coordinator)
-        if !coordinator.settings.hasCompletedOnboarding {
-            statusBarController?.openOnboarding()
-        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // Stay quietly in the menu bar when re-opened from Finder/Spotlight/App Launcher.
+        return false
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        return false
     }
 }
