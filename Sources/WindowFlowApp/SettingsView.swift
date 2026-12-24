@@ -12,6 +12,7 @@ final class SettingsUIState {
     var outcomeFilter: DecisionOutcome?
     var hoveredPreset: DelayPreset?
     var appSearchQuery: String = ""
+    let sliderInteraction = SliderInteractionState()
 
     /// Lazily caches resolved app icons while the Settings window is open.
     /// Released automatically when the window closes and its hosting controller is freed.
@@ -148,7 +149,7 @@ struct SettingsView: View {
                 .padding(.top, GlassMetrics.spacingS)
                 .padding(.bottom, GlassMetrics.spacingXL)
         case .guards:
-            GuardsSettingsTab(coordinator: coordinator)
+            GuardsSettingsTab(coordinator: coordinator, uiState: uiState)
         case .inspector:
             InspectorTab(coordinator: coordinator, uiState: uiState)
                 .padding(.horizontal, GlassMetrics.spacingXL)
@@ -391,7 +392,9 @@ private struct GeneralSettingsTab: View {
                     ),
                     in: 0...600,
                     step: 10,
-                    formattedValue: "\(coordinator.settings.hoverDelayMs) ms"
+                    formattedValue: "\(coordinator.settings.hoverDelayMs) ms",
+                    grooveSpec: SliderGrooveSpec(minorStep: 50, majorStep: 100),
+                    interactionState: uiState.sliderInteraction
                 )
 
                 Divider()
@@ -406,7 +409,9 @@ private struct GeneralSettingsTab: View {
                     ),
                     in: 0...20,
                     step: 0.5,
-                    formattedValue: String(format: "%.1f pt", coordinator.settings.movementThresholdPoints)
+                    formattedValue: String(format: "%.1f pt", coordinator.settings.movementThresholdPoints),
+                    grooveSpec: SliderGrooveSpec(minorStep: 1, majorStep: 5),
+                    interactionState: uiState.sliderInteraction
                 )
             }
         }
@@ -862,6 +867,7 @@ private struct AppRuleRow: View {
 
 private struct GuardsSettingsTab: View {
     @Bindable var coordinator: AppCoordinator
+    @Bindable var uiState: SettingsUIState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -889,7 +895,9 @@ private struct GuardsSettingsTab: View {
                             in: 100...1500,
                             step: 50,
                             formattedValue: "\(coordinator.settings.typingQuietMs) ms",
-                            disabled: !coordinator.settings.typingGuardEnabled
+                            disabled: !coordinator.settings.typingGuardEnabled,
+                            grooveSpec: SliderGrooveSpec(minorStep: 100, majorStep: 200),
+                            interactionState: uiState.sliderInteraction
                         )
                         .padding(.leading, GlassMetrics.iconSquircleSize + GlassMetrics.spacingM)
                         .opacity(coordinator.settings.typingGuardEnabled ? 1.0 : 0.55)

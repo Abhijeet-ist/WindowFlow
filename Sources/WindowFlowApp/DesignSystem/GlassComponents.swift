@@ -311,7 +311,44 @@ struct StatTile: View {
     }
 }
 
-/// Native SwiftUI `Slider` paired with a crisp label, optional subtitle, and glass readout pill.
+/// Defines mathematically spaced etched grooves and major labels beneath a slider.
+struct SliderGrooveSpec: Sendable {
+    let minorStep: Double
+    let majorStep: Double
+    var showsMajorLabels: Bool = true
+
+    func grooves(in range: ClosedRange<Double>) -> [(value: Double, ratio: Double, isMajor: Bool)] {
+        let span = range.upperBound - range.lowerBound
+        guard span > 0, minorStep > 0 else { return [] }
+        let count = Int((span / minorStep).rounded())
+        var result: [(Double, Double, Bool)] = []
+        result.reserveCapacity(count + 1)
+
+        for idx in 0...count {
+            let value = min(range.upperBound, range.lowerBound + Double(idx) * minorStep)
+            let ratio = min(1, max(0, (value - range.lowerBound) / span))
+            let offset = value - range.lowerBound
+            let remainder = abs(offset.remainder(dividingBy: majorStep))
+            let isMajor = majorStep > 0 && remainder < minorStep * 0.01
+            result.append((value, ratio, isMajor))
+        }
+        return result
+    }
+}
+
+/// Shared observable hover/drag state so Liquid Glass slider glows work smoothly
+/// without `@State` macros (preserving Command Line Tools 27.2 compatibility).
+@MainActor
+@Observable
+final class SliderInteractionState {
+    var hoveredID: String?
+    var draggingID: String?
+    var pointerRatio: Double?
+}
+
+/// Custom optical Liquid Glass slider with cursor-following glow, spring-lifted capsule
+/// thumb, mathematically aligned ruler grooves below the track, and full keyboard and
+/// VoiceOver accessibility.
 struct LabeledSliderRow: View {
     let title: String
     let subtitle: String?
@@ -320,10 +357,17 @@ struct LabeledSliderRow: View {
     let step: Double
     let formattedValue: String
     let isDisabled: Bool
+    let grooveSpec: SliderGrooveSpec?
+    let interactionState: SliderInteractionState?
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+
+    private let thumbWidth: CGFloat = 24
+    private let thumbHeight: CGFloat = 15
+    private let trackHeight: CGFloat = 6
 
     init(
         title: String,
@@ -332,7 +376,9 @@ struct LabeledSliderRow: View {
         in range: ClosedRange<Double>,
         step: Double,
         formattedValue: String,
-        disabled: Bool = false
+        disabled: Bool = false,
+        grooveSpec: SliderGrooveSpec? = nil,
+        interactionState: SliderInteractionState? = nil
     ) {
         self.title = title
         self.subtitle = subtitle
@@ -341,10 +387,32 @@ struct LabeledSliderRow: View {
         self.step = step
         self.formattedValue = formattedValue
         self.isDisabled = disabled
+        self.grooveSpec = grooveSpec
+        self.interactionState = interactionState
+    }
+
+    private var isHovered: Bool {
+        !isDisabled && interactionState?.hoveredID == title
+    }
+
+    private var isDragging: Bool {
+        !isDisabled && interactionState?.draggingID == title
+    }
+
+    private var isEngaged: Bool {
+        isHovered || isDragging
+    }
+
+    private var normalizedValue: Double {
+        let span = range.upperBound - range.lowerBound
+        guard span > 0 else { return 0 }
+        return min(1, max(0, (value - range.lowerBound) / span))
     }
 
     var body: some View {
-        HStack(spacing: GlassMetrics.spacingM) {
+        let accent = GlassColors.accent(for: colorScheme)
+
+        HStack(alignment: grooveSpec == nil ? .center : .top, spacing: GlassMetrics.spacingM) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(GlassMetrics.rowLabelFont)
@@ -356,31 +424,22 @@ struct LabeledSliderRow: View {
                 }
             }
             .frame(minWidth: 136, alignment: .leading)
+            .padding(.top, grooveSpec == nil ? 0 : 1)
 
-            // Omit `step:` on macOS Slider to avoid dozens of vertical tick marks,
-            // while snapping identically inside the Binding setter.
-            Slider(
-                value: Binding(
-                    get: { value },
-                    set: { newValue in
-                        let clamped = min(max(newValue, range.lowerBound), range.upperBound)
-                        let snapped = step > 0
-                            ? (clamped / step).rounded() * step
-                            : clamped
-                        value = min(max(snapped, range.lowerBound), range.upperBound)
-                    }
-                ),
-                in: range
-            )
-            .tint(colorScheme == .dark ? Color.white : GlassColors.accent(for: colorScheme))
-            .disabled(isDisabled)
-            .accessibilityLabel(title)
-            .accessibilityValue(formattedValue)
+            VStack(spacing: 3) {
+                liquidGlassTrack
+                    .frame(height: 22)
+
+                if let grooveSpec {
+                    grooveRuler(spec: grooveSpec)
+                        .frame(height: grooveSpec.showsMajorLabels ? 20 : 9)
+                }
+            }
 
             Text(formattedValue)
                 .font(GlassMetrics.telemetryFont)
                 .foregroundStyle(isDisabled ? .secondary : .primary)
-                .frame(minWidth: 62, alignment: .trailing)
+                .frame(minWidth: 64, alignment: .trailing)
                 .padding(.horizontal, GlassMetrics.spacingS)
                 .padding(.vertical, GlassMetrics.spacingXS)
                 .background {
@@ -388,22 +447,284 @@ struct LabeledSliderRow: View {
                         .fill(
                             reduceTransparency
                                 ? Color(nsColor: .windowBackgroundColor)
-                                : (colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.06))
+                                : (isEngaged
+                                    ? accent.opacity(colorScheme == .dark ? 0.24 : 0.14)
+                                    : (colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)))
                         )
                 }
                 .overlay {
-                    if !reduceTransparency || contrast == .increased {
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            reduceTransparency
+                                ? Color(nsColor: .separatorColor)
+                                : (isEngaged
+                                    ? accent.opacity(colorScheme == .dark ? 0.72 : 0.55)
+                                    : GlassColors.cardBorder(for: colorScheme, increasedContrast: contrast == .increased).opacity(0.7)),
+                            lineWidth: (isEngaged || contrast == .increased) ? 1.0 : 0.6
+                        )
+                }
+                .shadow(
+                    color: (isEngaged && !reduceTransparency)
+                        ? GlassColors.accentGlow(for: colorScheme)
+                        : .clear,
+                    radius: 8,
+                    y: 1
+                )
+                .wfAnimation(.easeOut(duration: 0.18), value: isEngaged, reduceMotion: reduceMotion)
+                .padding(.top, grooveSpec == nil ? 0 : 1)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var liquidGlassTrack: some View {
+        GeometryReader { proxy in
+            let totalWidth = max(thumbWidth, proxy.size.width)
+            let halfThumb = thumbWidth / 2
+            let travelWidth = max(1, totalWidth - thumbWidth)
+            let thumbCenterX = halfThumb + CGFloat(normalizedValue) * travelWidth
+            let hoverX = (interactionState?.hoveredID == title || isDragging)
+                ? halfThumb + CGFloat(interactionState?.pointerRatio ?? normalizedValue) * travelWidth
+                : thumbCenterX
+            let accent = GlassColors.accent(for: colorScheme)
+            let filledGradient = LinearGradient(
+                colors: colorScheme == .dark
+                    ? [
+                        Color(red: 0x63 / 255, green: 0x66 / 255, blue: 0xF1 / 255),
+                        Color(red: 0xA5 / 255, green: 0xB4 / 255, blue: 0xFC / 255),
+                    ]
+                    : [
+                        Color(red: 0x4F / 255, green: 0x46 / 255, blue: 0xE5 / 255),
+                        Color(red: 0x7C / 255, green: 0x83 / 255, blue: 0xFF / 255),
+                    ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+
+            ZStack(alignment: .leading) {
+                // Soft cursor-following Liquid Glass ambient glow behind the track.
+                if isEngaged && !reduceTransparency {
+                    Capsule(style: .continuous)
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    (colorScheme == .dark ? Color(red: 0xA5 / 255, green: 0xB4 / 255, blue: 0xFC / 255) : accent)
+                                        .opacity(isDragging ? 0.52 : 0.36),
+                                    GlassColors.accentGlow(for: colorScheme).opacity(0.18),
+                                    .clear,
+                                ],
+                                center: UnitPoint(
+                                    x: min(1, max(0, hoverX / totalWidth)),
+                                    y: 0.5
+                                ),
+                                startRadius: 2,
+                                endRadius: 68
+                            )
+                        )
+                        .frame(height: 20)
+                        .blur(radius: 3)
+                        .allowsHitTesting(false)
+                }
+
+                // Recessed glass groove track.
+                Capsule(style: .continuous)
+                    .fill(
+                        reduceTransparency
+                            ? Color(nsColor: .separatorColor).opacity(0.55)
+                            : (colorScheme == .dark ? Color.black.opacity(0.38) : Color.black.opacity(0.12))
+                    )
+                    .frame(height: trackHeight)
+                    .overlay {
                         Capsule(style: .continuous)
                             .strokeBorder(
                                 reduceTransparency
                                     ? Color(nsColor: .separatorColor)
-                                    : GlassColors.cardBorder(for: colorScheme, increasedContrast: contrast == .increased).opacity(0.7),
-                                lineWidth: contrast == .increased ? 1 : 0.6
+                                    : (isEngaged
+                                        ? Color.white.opacity(colorScheme == .dark ? 0.28 : 0.72)
+                                        : Color.white.opacity(colorScheme == .dark ? 0.14 : 0.45)),
+                                lineWidth: 0.65
                             )
                     }
+
+                // Active luminous fill up to the thumb center.
+                Capsule(style: .continuous)
+                    .fill(isDisabled ? AnyShapeStyle(Color.secondary.opacity(0.45)) : AnyShapeStyle(filledGradient))
+                    .frame(width: max(trackHeight, thumbCenterX), height: trackHeight)
+                    .shadow(
+                        color: (isEngaged && !reduceTransparency) ? accent.opacity(isDragging ? 0.75 : 0.55) : .clear,
+                        radius: isDragging ? 9 : 6,
+                        y: 0
+                    )
+
+                // Optical Liquid Glass capsule thumb.
+                Capsule(style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: reduceTransparency
+                                ? [Color.white, Color.white]
+                                : [Color.white.opacity(0.98), Color.white.opacity(colorScheme == .dark ? 0.80 : 0.88)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(width: thumbWidth, height: thumbHeight)
+                    .overlay {
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                isEngaged
+                                    ? (colorScheme == .dark ? Color.white.opacity(0.92) : accent.opacity(0.65))
+                                    : Color.white.opacity(colorScheme == .dark ? 0.65 : 0.90),
+                                lineWidth: isEngaged ? 1.1 : 0.8
+                            )
+                    }
+                    .shadow(
+                        color: .black.opacity(colorScheme == .dark ? 0.35 : 0.16),
+                        radius: isEngaged ? 6 : 3,
+                        y: 1.5
+                    )
+                    .shadow(
+                        color: (isEngaged && !reduceTransparency)
+                            ? (colorScheme == .dark ? Color(red: 0xA5 / 255, green: 0xB4 / 255, blue: 0xFC / 255).opacity(0.75) : accent.opacity(0.45))
+                            : .clear,
+                        radius: isDragging ? 12 : 8,
+                        y: 0
+                    )
+                    .scaleEffect(isDragging ? 1.12 : (isHovered ? 1.07 : 1.0))
+                    .position(x: thumbCenterX, y: proxy.size.height / 2)
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                guard !isDisabled, let interactionState else { return }
+                switch phase {
+                case .active(let location):
+                    let clamped = min(max(location.x - halfThumb, 0), travelWidth)
+                    interactionState.hoveredID = title
+                    interactionState.pointerRatio = Double(clamped / travelWidth)
+                case .ended:
+                    if interactionState.hoveredID == title {
+                        interactionState.hoveredID = nil
+                        if interactionState.draggingID != title {
+                            interactionState.pointerRatio = nil
+                        }
+                    }
                 }
-                .accessibilityHidden(true)
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        guard !isDisabled else { return }
+                        interactionState?.draggingID = title
+                        let clampedX = min(max(gesture.location.x - halfThumb, 0), travelWidth)
+                        let ratio = Double(clampedX / travelWidth)
+                        interactionState?.pointerRatio = ratio
+                        updateValue(fromRatio: ratio)
+                    }
+                    .onEnded { _ in
+                        if interactionState?.draggingID == title {
+                            interactionState?.draggingID = nil
+                        }
+                    }
+            )
+            .wfAnimation(.spring(response: 0.24, dampingFraction: 0.78), value: isHovered, reduceMotion: reduceMotion)
+            .wfAnimation(.spring(response: 0.20, dampingFraction: 0.75), value: isDragging, reduceMotion: reduceMotion)
+            .focusable(!isDisabled)
+            .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
+                guard !isDisabled else { return .ignored }
+                let delta = press.key == .rightArrow ? step : -step
+                let next = min(max(value + delta, range.lowerBound), range.upperBound)
+                value = snap(next)
+                return .handled
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityValue(formattedValue)
+            .accessibilityAdjustableAction { direction in
+                guard !isDisabled else { return }
+                switch direction {
+                case .increment:
+                    value = snap(min(value + step, range.upperBound))
+                case .decrement:
+                    value = snap(max(value - step, range.lowerBound))
+                @unknown default:
+                    break
+                }
+            }
         }
+    }
+
+    private func grooveRuler(spec: SliderGrooveSpec) -> some View {
+        let grooves = spec.grooves(in: range)
+        let accent = GlassColors.accent(for: colorScheme)
+
+        return GeometryReader { proxy in
+            let totalWidth = max(thumbWidth, proxy.size.width)
+            let halfThumb = thumbWidth / 2
+            let travelWidth = max(1, totalWidth - thumbWidth)
+
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(grooves.enumerated()), id: \.offset) { _, groove in
+                    let x = halfThumb + CGFloat(groove.ratio) * travelWidth
+                    let isReached = groove.value <= value + step * 0.01
+                    let grooveHeight: CGFloat = groove.isMajor ? 7 : 4
+                    let grooveWidth: CGFloat = groove.isMajor ? 1.25 : 1.0
+                    let grooveColor: Color = {
+                        if isEngaged && isReached && !reduceTransparency {
+                            return colorScheme == .dark
+                                ? Color(red: 0xC7 / 255, green: 0xD2 / 255, blue: 0xFE / 255).opacity(0.92)
+                                : accent.opacity(0.85)
+                        }
+                        if groove.isMajor {
+                            return colorScheme == .dark
+                                ? Color.white.opacity(isReached ? 0.45 : 0.28)
+                                : Color.black.opacity(isReached ? 0.36 : 0.22)
+                        } else {
+                            return colorScheme == .dark
+                                ? Color.white.opacity(isReached ? 0.24 : 0.14)
+                                : Color.black.opacity(isReached ? 0.20 : 0.12)
+                        }
+                    }()
+
+                    // Precision etched groove aligned dead-center under thumb travel path.
+                    Capsule(style: .continuous)
+                        .fill(grooveColor)
+                        .frame(width: grooveWidth, height: grooveHeight)
+                        .position(x: x, y: grooveHeight / 2)
+
+                    if spec.showsMajorLabels && groove.isMajor {
+                        Text(formatTickLabel(groove.value))
+                            .font(.system(size: 9.5, weight: isReached && isEngaged ? .semibold : .regular).monospacedDigit())
+                            .foregroundStyle(
+                                isReached && isEngaged
+                                    ? (colorScheme == .dark ? Color.white.opacity(0.92) : accent)
+                                    : .secondary.opacity(0.85)
+                            )
+                            .fixedSize()
+                            .position(x: x, y: 14.5)
+                    }
+                }
+            }
+            .wfAnimation(.easeOut(duration: 0.16), value: isEngaged, reduceMotion: reduceMotion)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func updateValue(fromRatio ratio: Double) {
+        let raw = range.lowerBound + ratio * (range.upperBound - range.lowerBound)
+        value = snap(raw)
+    }
+
+    private func snap(_ raw: Double) -> Double {
+        let clamped = min(max(raw, range.lowerBound), range.upperBound)
+        guard step > 0 else { return clamped }
+        let snapped = range.lowerBound + ((clamped - range.lowerBound) / step).rounded() * step
+        return min(max(snapped, range.lowerBound), range.upperBound)
+    }
+
+    private func formatTickLabel(_ tick: Double) -> String {
+        if abs(tick.rounded() - tick) < 0.001 {
+            return String(Int(tick.rounded()))
+        }
+        return String(format: "%.1f", tick)
     }
 }
 
