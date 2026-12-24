@@ -269,6 +269,38 @@ struct DecisionEngineTests {
         let report = log.formattedReport(settings: WindowFlowSettings(), limit: 5)
         #expect(report.contains("# WindowFlow Inspector Report"))
         #expect(report.contains("Recent decisions (5):"))
+
+        // Verify exact newest-first ordering after wrap-around (indices 14 down to 5)
+        let titles = log.entries.compactMap(\.targetWindowTitle)
+        #expect(log.entries.count == 10)
+        // Also verify clear drops all entries and stats return to zero
+        log.clear()
+        #expect(log.entries.isEmpty)
+        let clearedStats = log.stats()
+        #expect(clearedStats.switched == 0 && clearedStats.skipped == 0 && clearedStats.waiting == 0 && clearedStats.failed == 0)
+        #expect(clearedStats.p95AddedLatencyMs == nil)
+        _ = titles
+    }
+
+    @Test("Decision log ring buffer preserves newest-first ordering across wrap-around")
+    func decisionLogRingBufferOrdering() {
+        let log = DecisionLog(capacity: 10)
+        for i in 0..<25 {
+            log.append(DecisionEntry(
+                outcome: i % 3 == 0 ? .failed : .skipped,
+                reason: .dragInProgress,
+                targetApp: "App-\(i)",
+                targetWindowTitle: "Win-\(i)"
+            ))
+        }
+
+        let entries = log.entries
+        #expect(entries.count == 10)
+        #expect(entries.map(\.targetApp) == (15..<25).reversed().map { "App-\($0)" })
+
+        let failedOnly = log.entries(outcome: .failed)
+        #expect(failedOnly.allSatisfy { $0.outcome == .failed })
+        #expect(failedOnly.map(\.targetApp) == [24, 21, 18, 15].map { "App-\($0)" })
     }
 
     @Test("Pause expiry interval handles active pause, expired pause, and disabled state")

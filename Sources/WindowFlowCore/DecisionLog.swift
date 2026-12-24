@@ -1,84 +1,72 @@
 import Foundation
 
-/// Bounded in-memory log of recent hover decisions for the Inspector UI and copyable report.
+/// Bounded in-memory ring-buffer log of recent hover decisions for the Inspector UI and copyable report.
+/// Preserves newest-first ordering with O(1) append and fixed capacity (no coalescing).
 public final class DecisionLog: @unchecked Sendable {
     public let capacity: Int
     private let lock = NSLock()
-    private var storage: [DecisionEntry] = []
+    private var buffer: [DecisionEntry?]
+    private var head: Int = 0
+    private var count: Int = 0
 
     public init(capacity: Int = 250) {
-        self.capacity = max(10, capacity)
+        let bounded = max(10, capacity)
+        self.capacity = bounded
+        self.buffer = Array(repeating: nil, count: bounded)
     }
 
     public func append(_ entry: DecisionEntry) {
         lock.lock()
-        defer { lock.unlock() }
-        storage.insert(entry, at: 0)
-        if storage.count > capacity {
-            storage.removeLast(storage.count - capacity)
+        buffer[head] = entry
+        head = (head + 1) % capacity
+        if count < capacity {
+            count += 1
         }
+        lock.unlock()
     }
 
     public func clear() {
         lock.lock()
-        defer { lock.unlock() }
-        storage.removeAll()
+        buffer = Array(repeating: nil, count: capacity)
+        head = 0
+        count = 0
+        lock.unlock()
     }
 
     public var entries: [DecisionEntry] {
         lock.lock()
         defer { lock.unlock() }
-        return storage
+        return snapshotLocked()
     }
 
     public func entries(outcome: DecisionOutcome?) -> [DecisionEntry] {
         lock.lock()
         defer { lock.unlock() }
-        guard let outcome else { return storage }
-        return storage.filter { $0.outcome == outcome }
+        guard let outcome else { return snapshotLocked() }
+        var result: [DecisionEntry] = []
+        result.reserveCapacity(min(count, 64))
+        for offset in 0..<count {
+            let idx = (head - 1 - offset + capacity) % capacity
+            if let entry = buffer[idx], entry.outcome == outcome {
+                result.append(entry)
+            }
+        }
+        return result
     }
 
     public func stats() -> (switched: Int, skipped: Int, waiting: Int, failed: Int, p95AddedLatencyMs: Double?) {
         lock.lock()
         defer { lock.unlock() }
-        var switched = 0
-        var skipped = 0
-        var waiting = 0
-        var failed = 0
-        var latencies: [Double] = []
-
-        for entry in storage {
-            switch entry.outcome {
-            case .switched:
-                switched += 1
-                if let lat = entry.addedLatencyMs {
-                    latencies.append(lat)
-                }
-            case .skipped:
-                skipped += 1
-            case .waiting:
-                waiting += 1
-            case .failed:
-                failed += 1
-            }
-        }
-
-        let p95: Double?
-        if latencies.isEmpty {
-            p95 = nil
-        } else {
-            let sorted = latencies.sorted()
-            let index = min(sorted.count - 1, Int(ceil(Double(sorted.count) * 0.95)) - 1)
-            p95 = sorted[max(0, index)]
-        }
-
-        return (switched, skipped, waiting, failed, p95)
+        return computeStatsLocked()
     }
 
     /// Generates a plain-text report suitable for copying into a bug report or GitHub issue.
     public func formattedReport(settings: WindowFlowSettings? = nil, limit: Int = 50) -> String {
-        let snapshot = Array(entries.prefix(limit))
-        let summary = stats()
+        lock.lock()
+        let snapshot = Array(snapshotLocked().prefix(limit))
+        let summary = computeStatsLocked()
+        lock.unlock()
+
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
@@ -105,5 +93,54 @@ public final class DecisionLog: @unchecked Sendable {
             lines.append("[\(time)] \(entry.outcome.rawValue.uppercased()) | \(target) | \(entry.reason.summary)")
         }
         return lines.joined(separator: "\n")
+    }
+
+    private func snapshotLocked() -> [DecisionEntry] {
+        var result: [DecisionEntry] = []
+        result.reserveCapacity(count)
+        for offset in 0..<count {
+            let idx = (head - 1 - offset + capacity) % capacity
+            if let entry = buffer[idx] {
+                result.append(entry)
+            }
+        }
+        return result
+    }
+
+    private func computeStatsLocked() -> (switched: Int, skipped: Int, waiting: Int, failed: Int, p95AddedLatencyMs: Double?) {
+        var switched = 0
+        var skipped = 0
+        var waiting = 0
+        var failed = 0
+        var latencies: [Double] = []
+
+        for offset in 0..<count {
+            let idx = (head - 1 - offset + capacity) % capacity
+            guard let entry = buffer[idx] else { continue }
+            switch entry.outcome {
+            case .switched:
+                switched += 1
+                if let lat = entry.addedLatencyMs {
+                    latencies.append(lat)
+                }
+            case .skipped:
+                skipped += 1
+            case .waiting:
+                waiting += 1
+            case .failed:
+                failed += 1
+            }
+        }
+
+        let p95: Double?
+        if latencies.isEmpty {
+            p95 = nil
+        } else {
+            let sorted = latencies.sorted()
+            let index = min(sorted.count - 1, Int(ceil(Double(sorted.count) * 0.95)) - 1)
+            p95 = sorted[max(0, index)]
+        }
+
+        return (switched, skipped, waiting, failed, p95)
     }
 }
