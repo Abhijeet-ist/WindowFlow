@@ -31,6 +31,7 @@ public final class AppCoordinator {
     private var pauseExpiryTimer: DispatchSourceTimer?
     private var wakeObserver: NSObjectProtocol?
     private var activationObserver: NSObjectProtocol?
+    private var terminationObserver: NSObjectProtocol?
     private var accessibilityNotificationObserver: NSObjectProtocol?
     private var screenParametersObserver: NSObjectProtocol?
 
@@ -57,6 +58,9 @@ public final class AppCoordinator {
         }
         if let activationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
+        }
+        if let terminationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(terminationObserver)
         }
         if let accessibilityNotificationObserver {
             DistributedNotificationCenter.default().removeObserver(accessibilityNotificationObserver)
@@ -373,6 +377,19 @@ public final class AppCoordinator {
             }
         }
 
+        // Always-on termination observer evicts PID -> bundleID cache entries (PIDs are reused).
+        terminationObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                return
+            }
+            let pid = app.processIdentifier
+            self?.windowService.evictCachedPID(pid)
+        }
+
         // Supplementary hint only; never relied on alone.
         accessibilityNotificationObserver = DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("com.apple.accessibility.api"),
@@ -499,40 +516,108 @@ public final class AppCoordinator {
     }
 
     private func evaluateNow() {
-        let mouse = NSEvent.mouseLocation
+        let now = Date()
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        let trusted = WindowService.isAccessibilityTrusted()
+        applyAccessibilityTrust(trusted)
+
         let pauseHeld = inputMonitor.isPauseKeyHeld
         let buttonDown = inputMonitor.isMouseButtonDown
         let lastKey = inputMonitor.lastKeystrokeTime
         let settingsCopy = settings
-        let now = Date()
 
+        // Stage A (Main thread, 0 CG / 0 AX IPC)
+        if let localEntry = engine.evaluateLocalStage(
+            accessibilityTrusted: trusted,
+            isPauseKeyHeld: pauseHeld,
+            isMouseButtonDown: buttonDown,
+            lastKeystrokeTime: lastKey,
+            timestamp: timestamp,
+            settings: settingsCopy,
+            now: now,
+            frontmostAppName: frontmostAppName
+        ) {
+            recordEntry(localEntry)
+            return
+        }
+
+        let mouse = NSEvent.mouseLocation
+
+        // Stage B (Background serial queue, CG only, 0 AX IPC)
         windowService.queue.async { [weak self] in
             guard let self else { return }
-            let captured = self.windowService.captureSnapshotWithHandle(
+            let cg = self.windowService.inspectCoreGraphics(
                 appKitPoint: mouse,
-                isPauseKeyHeld: pauseHeld,
-                isMouseButtonDown: buttonDown,
-                lastKeystrokeTime: lastKey
+                checkMenuGuard: settingsCopy.menuGuardEnabled
             )
-            let timestamp = ProcessInfo.processInfo.systemUptime
+            let cgTimestamp = ProcessInfo.processInfo.systemUptime
 
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.applyAccessibilityTrust(captured.snapshot.accessibilityTrusted)
-                let result = self.engine.evaluate(
-                    snapshot: captured.snapshot,
-                    timestamp: timestamp,
+                let cgResult = self.engine.evaluateCoreGraphicsStage(
+                    CoreGraphicsStageInput(
+                        windowUnderPointer: cg.window,
+                        frontmostPID: cg.frontmostPID,
+                        frontmostAppName: cg.frontmostAppName,
+                        isMenuOpen: cg.isMenuOpen,
+                        isSpotlightOpen: cg.isSpotlightOpen,
+                        isMissionControlActive: cg.isMissionControlActive
+                    ),
+                    timestamp: cgTimestamp,
                     settings: settingsCopy,
                     now: now
                 )
-                if let entry = result.entry {
-                    self.recordEntry(entry)
+
+                switch cgResult {
+                case .blocked(let entry):
+                    if let entry { self.recordEntry(entry) }
+                case .wait(let afterMs, let entry):
+                    if let entry { self.recordEntry(entry) }
+                    self.scheduleDwellTimer(afterMs: afterMs)
+                case .continueToAccessibility(let target, let effectiveDelayMs, let rule):
+                    // Stage C (Background serial queue, AX only for enabled guards)
+                    self.windowService.queue.async { [weak self] in
+                        guard let self else { return }
+                        let ax = self.windowService.inspectAccessibility(
+                            target: target,
+                            targetBounds: cg.bounds,
+                            cgPoint: cg.cgPoint,
+                            frontmostPID: cg.frontmostPID,
+                            menuGuardEnabled: settingsCopy.menuGuardEnabled,
+                            pauseInFullScreen: settingsCopy.pauseInFullScreen,
+                            fetchTitle: false
+                        )
+                        let axTimestamp = ProcessInfo.processInfo.systemUptime
+
+                        var enrichedTarget = target
+                        if let title = ax.resolvedTitle {
+                            enrichedTarget.windowTitle = title
+                        }
+
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            let final = self.engine.evaluateAccessibilityStage(
+                                ax.stageInput,
+                                target: enrichedTarget,
+                                effectiveDelayMs: effectiveDelayMs,
+                                rule: rule,
+                                frontmostPID: cg.frontmostPID,
+                                frontmostAppName: cg.frontmostAppName,
+                                timestamp: axTimestamp,
+                                settings: settingsCopy,
+                                now: now
+                            )
+                            if let entry = final.entry {
+                                self.recordEntry(entry)
+                            }
+                            self.handleEngineAction(
+                                final.action,
+                                targetBounds: cg.bounds,
+                                targetToken: ax.targetToken
+                            )
+                        }
+                    }
                 }
-                self.handleEngineAction(
-                    result.action,
-                    targetBounds: captured.targetBounds,
-                    targetToken: captured.targetToken
-                )
             }
         }
     }
