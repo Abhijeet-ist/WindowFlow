@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Fluid sliding Liquid Glass segmented control matching Apple's iOS/macOS 26–27 slider.
-/// Selection glides smoothly across the capsule track with a spring animation and uses
-/// native `GlassEffectContainer` + `.glassEffectID` on macOS 26+.
+/// Renders the sliding optical pill strictly behind button labels so text is always
+/// razor-sharp with zero glass refraction distortion or ghosting.
 struct LiquidGlassSegmentedTabs<Tab: Identifiable & Hashable>: View {
     let tabs: [Tab]
     @Binding var selection: Tab
@@ -17,30 +17,8 @@ struct LiquidGlassSegmentedTabs<Tab: Identifiable & Hashable>: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        Group {
-            if #available(macOS 26.0, *), !reduceTransparency {
-                GlassEffectContainer(spacing: 4) {
-                    tabRow(useNativeGlass: true)
-                }
-            } else {
-                tabRow(useNativeGlass: false)
-            }
-        }
-        .padding(4)
-        .background {
-            trackBackground
-        }
-        .overlay {
-            trackBorder
-        }
-        .shadow(
-            color: .black.opacity(reduceTransparency ? 0 : (colorScheme == .dark ? 0.28 : 0.08)),
-            radius: 12,
-            y: 4
-        )
-    }
+        let trackShape = Capsule(style: .continuous)
 
-    private func tabRow(useNativeGlass: Bool) -> some View {
         HStack(spacing: 2) {
             ForEach(tabs) { tab in
                 let isSelected = selection == tab
@@ -58,92 +36,118 @@ struct LiquidGlassSegmentedTabs<Tab: Identifiable & Hashable>: View {
                     HStack(spacing: 5) {
                         if let icon {
                             Image(systemName: icon(tab))
-                                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                                .font(.system(size: compact ? 10 : 11, weight: isSelected ? .semibold : .medium))
                         }
                         Text(label(tab))
-                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                            .font(.system(size: compact ? 12 : 12.5, weight: isSelected ? .semibold : .medium))
+                            .lineLimit(1)
                     }
-                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .foregroundStyle(isSelected ? activeForeground : inactiveForeground)
                     .padding(.horizontal, compact ? 11 : 14)
                     .padding(.vertical, compact ? 5 : 6)
-                    .frame(minWidth: compact ? 54 : 78)
-                    .background {
-                        if isSelected {
-                            slidingThumb(useNativeGlass: useNativeGlass)
-                        }
-                    }
-                    .contentShape(Capsule(style: .continuous))
+                    .frame(minWidth: compact ? 56 : 82)
+                    .contentShape(trackShape)
                 }
                 .buttonStyle(.plain)
+                .background {
+                    if isSelected {
+                        slidingThumb
+                            .allowsHitTesting(false)
+                    }
+                }
+                .zIndex(isSelected ? 1 : 0)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(label(tab))
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
             }
         }
-    }
-
-    @ViewBuilder
-    private func slidingThumb(useNativeGlass: Bool) -> some View {
-        let shape = Capsule(style: .continuous)
-        if reduceTransparency {
-            shape
-                .fill(Color(nsColor: .selectedControlColor))
-                .overlay(shape.strokeBorder(GlassColors.accent(for: colorScheme), lineWidth: 1))
-                .matchedGeometryEffect(id: "liquidGlassActiveTab", in: thumbNamespace)
-        } else if #available(macOS 26.0, *), useNativeGlass {
-            shape
-                .fill(colorScheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.78))
-                .glassEffect(.regular.interactive(), in: shape)
-                .overlay {
-                    shape.strokeBorder(
-                        GlassColors.fallbackRimGradient(
-                            for: colorScheme,
-                            increasedContrast: contrast == .increased
-                        ),
-                        lineWidth: 0.8
-                    )
-                }
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.10), radius: 6, y: 2)
-                .glassEffectID("liquidGlassActiveTab", in: thumbNamespace)
-                .matchedGeometryEffect(id: "liquidGlassActiveTab", in: thumbNamespace)
-        } else {
-            shape
-                .fill(colorScheme == .dark ? Color.white.opacity(0.18) : Color.white.opacity(0.86))
-                .overlay {
-                    shape.strokeBorder(
-                        GlassColors.fallbackRimGradient(
-                            for: colorScheme,
-                            increasedContrast: contrast == .increased
-                        ),
-                        lineWidth: 0.8
-                    )
-                }
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.25 : 0.08), radius: 5, y: 1.5)
-                .matchedGeometryEffect(id: "liquidGlassActiveTab", in: thumbNamespace)
+        .padding(4)
+        .background {
+            trackBackground(shape: trackShape)
         }
+        .overlay {
+            trackBorder(shape: trackShape)
+        }
+        .shadow(
+            color: .black.opacity(reduceTransparency ? 0 : (colorScheme == .dark ? 0.30 : 0.09)),
+            radius: 10,
+            y: 3
+        )
+    }
+
+    private var activeForeground: Color {
+        if reduceTransparency {
+            return .primary
+        }
+        return colorScheme == .dark ? .white : .primary
+    }
+
+    private var inactiveForeground: Color {
+        colorScheme == .dark ? Color.white.opacity(0.70) : Color.primary.opacity(0.66)
     }
 
     @ViewBuilder
-    private var trackBackground: some View {
+    private var slidingThumb: some View {
         let shape = Capsule(style: .continuous)
+        Group {
+            if reduceTransparency {
+                shape
+                    .fill(Color(nsColor: .selectedControlColor))
+                    .overlay(shape.strokeBorder(GlassColors.accent(for: colorScheme), lineWidth: 1))
+            } else {
+                shape
+                    .fill(
+                        LinearGradient(
+                            colors: colorScheme == .dark
+                                ? [Color.white.opacity(0.28), Color.white.opacity(0.16)]
+                                : [Color.white.opacity(0.95), Color.white.opacity(0.80)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay {
+                        shape.strokeBorder(
+                            GlassColors.fallbackRimGradient(
+                                for: colorScheme,
+                                increasedContrast: contrast == .increased
+                            ),
+                            lineWidth: contrast == .increased ? 1.1 : 0.9
+                        )
+                    }
+                    .shadow(
+                        color: .black.opacity(colorScheme == .dark ? 0.28 : 0.12),
+                        radius: 6,
+                        y: 2
+                    )
+            }
+        }
+        .matchedGeometryEffect(id: "liquidGlassActiveTab", in: thumbNamespace)
+    }
+
+    @ViewBuilder
+    private func trackBackground(shape: Capsule) -> some View {
         if reduceTransparency {
             shape.fill(Color(nsColor: .controlBackgroundColor))
-        } else if #available(macOS 26.0, *) {
-            shape
-                .fill(colorScheme == .dark ? Color.black.opacity(0.22) : Color.black.opacity(0.05))
-                .glassEffect(.clear, in: shape)
         } else {
             shape
-                .fill(.ultraThinMaterial)
+                .fill(colorScheme == .dark ? Color.black.opacity(0.30) : Color.black.opacity(0.07))
                 .overlay {
-                    shape.fill(colorScheme == .dark ? Color.black.opacity(0.18) : Color.black.opacity(0.04))
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(colorScheme == .dark ? 0.08 : 0.22),
+                                Color.clear,
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
                 }
         }
     }
 
     @ViewBuilder
-    private var trackBorder: some View {
-        let shape = Capsule(style: .continuous)
+    private func trackBorder(shape: Capsule) -> some View {
         if reduceTransparency {
             shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
         } else {
@@ -152,7 +156,7 @@ struct LiquidGlassSegmentedTabs<Tab: Identifiable & Hashable>: View {
                     for: colorScheme,
                     increasedContrast: contrast == .increased
                 ),
-                lineWidth: contrast == .increased ? 1.0 : 0.7
+                lineWidth: contrast == .increased ? 1.0 : 0.8
             )
         }
     }
@@ -353,11 +357,25 @@ struct LabeledSliderRow: View {
             }
             .frame(minWidth: 136, alignment: .leading)
 
-            Slider(value: $value, in: range, step: step)
-                .tint(colorScheme == .dark ? Color.white : GlassColors.accent(for: colorScheme))
-                .disabled(isDisabled)
-                .accessibilityLabel(title)
-                .accessibilityValue(formattedValue)
+            // Omit `step:` on macOS Slider to avoid dozens of vertical tick marks,
+            // while snapping identically inside the Binding setter.
+            Slider(
+                value: Binding(
+                    get: { value },
+                    set: { newValue in
+                        let clamped = min(max(newValue, range.lowerBound), range.upperBound)
+                        let snapped = step > 0
+                            ? (clamped / step).rounded() * step
+                            : clamped
+                        value = min(max(snapped, range.lowerBound), range.upperBound)
+                    }
+                ),
+                in: range
+            )
+            .tint(colorScheme == .dark ? Color.white : GlassColors.accent(for: colorScheme))
+            .disabled(isDisabled)
+            .accessibilityLabel(title)
+            .accessibilityValue(formattedValue)
 
             Text(formattedValue)
                 .font(GlassMetrics.telemetryFont)

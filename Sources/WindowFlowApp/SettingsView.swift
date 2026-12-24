@@ -83,12 +83,15 @@ struct SettingsView: View {
             VStack(spacing: 0) {
                 headerBar(selection: $ui.selectedTab)
                     .padding(.top, 14)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 10)
+                    .zIndex(2)
 
                 tabContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .clipped()
                     .id(uiState.selectedTab)
                     .transition(reduceMotion ? .identity : .opacity)
+                    .zIndex(1)
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: uiState.selectedTab)
         }
@@ -136,31 +139,21 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var tabContent: some View {
-        let content = Group {
-            switch uiState.selectedTab {
-            case .general:
-                GeneralSettingsTab(coordinator: coordinator, uiState: uiState)
-            case .apps:
-                AppsSettingsTab(coordinator: coordinator, uiState: uiState)
-                    .padding(.horizontal, GlassMetrics.spacingXL)
-                    .padding(.top, GlassMetrics.spacingM)
-                    .padding(.bottom, GlassMetrics.spacingXL)
-            case .guards:
-                GuardsSettingsTab(coordinator: coordinator)
-            case .inspector:
-                InspectorTab(coordinator: coordinator, uiState: uiState)
-                    .padding(.horizontal, GlassMetrics.spacingXL)
-                    .padding(.top, GlassMetrics.spacingM)
-                    .padding(.bottom, GlassMetrics.spacingXL)
-            }
-        }
-
-        if #available(macOS 26.0, *), !reduceTransparency {
-            GlassEffectContainer(spacing: 12) {
-                content
-            }
-        } else {
-            content
+        switch uiState.selectedTab {
+        case .general:
+            GeneralSettingsTab(coordinator: coordinator, uiState: uiState)
+        case .apps:
+            AppsSettingsTab(coordinator: coordinator, uiState: uiState)
+                .padding(.horizontal, GlassMetrics.spacingXL)
+                .padding(.top, GlassMetrics.spacingS)
+                .padding(.bottom, GlassMetrics.spacingXL)
+        case .guards:
+            GuardsSettingsTab(coordinator: coordinator)
+        case .inspector:
+            InspectorTab(coordinator: coordinator, uiState: uiState)
+                .padding(.horizontal, GlassMetrics.spacingXL)
+                .padding(.top, GlassMetrics.spacingS)
+                .padding(.bottom, GlassMetrics.spacingXL)
         }
     }
 }
@@ -343,15 +336,22 @@ private struct GeneralSettingsTab: View {
                 if coordinator.settings.matchingPreset == nil {
                     Label("Custom", systemImage: "slider.horizontal.3")
                         .font(GlassMetrics.sectionEyebrowFont)
-                        .foregroundStyle(GlassColors.accent(for: colorScheme))
-                        .padding(.horizontal, GlassMetrics.spacingS)
+                        .foregroundStyle(colorScheme == .dark ? Color(red: 0xC7 / 255, green: 0xD2 / 255, blue: 0xFE / 255) : GlassColors.accent(for: colorScheme))
+                        .padding(.horizontal, 9)
                         .padding(.vertical, 3)
                         .background {
                             Capsule(style: .continuous)
                                 .fill(
                                     reduceTransparency
                                         ? Color(nsColor: .windowBackgroundColor)
-                                        : GlassColors.accent(for: colorScheme).opacity(colorScheme == .dark ? 0.18 : 0.10)
+                                        : GlassColors.accent(for: colorScheme).opacity(colorScheme == .dark ? 0.28 : 0.14)
+                                )
+                        }
+                        .overlay {
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    GlassColors.accent(for: colorScheme).opacity(colorScheme == .dark ? 0.45 : 0.28),
+                                    lineWidth: 0.7
                                 )
                         }
                 }
@@ -614,19 +614,30 @@ private struct AppsSettingsTab: View {
             } else {
                 SurfaceCard(padding: GlassMetrics.spacingXS) {
                     List {
-                        ForEach(filteredRules) { rule in
-                            AppRuleRow(
-                                rule: rule,
-                                icon: uiState.appIcon(forRuleKey: rule.key),
-                                onUpdate: { updated in
-                                    coordinator.updateSettings { $0.upsertRule(updated) }
-                                },
-                                onDelete: {
-                                    coordinator.updateSettings { $0.removeRule(key: rule.key) }
+                        ForEach(Array(filteredRules.enumerated()), id: \.element.id) { index, rule in
+                            VStack(spacing: 0) {
+                                AppRuleRow(
+                                    rule: rule,
+                                    icon: uiState.appIcon(forRuleKey: rule.key),
+                                    onUpdate: { updated in
+                                        coordinator.updateSettings { $0.upsertRule(updated) }
+                                    },
+                                    onDelete: {
+                                        coordinator.updateSettings { $0.removeRule(key: rule.key) }
+                                    }
+                                )
+                                .padding(.vertical, 6)
+                                .padding(.horizontal, 10)
+
+                                if index < filteredRules.count - 1 {
+                                    Divider()
+                                        .opacity(0.28)
+                                        .padding(.horizontal, 10)
                                 }
-                            )
+                            }
                             .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10))
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets())
                             .contextMenu {
                                 Button("Delete Rule", systemImage: "trash", role: .destructive) {
                                     coordinator.updateSettings { $0.removeRule(key: rule.key) }
@@ -780,26 +791,36 @@ private struct AppRuleRow: View {
             Spacer(minLength: GlassMetrics.spacingS)
 
             if !rule.excluded {
-                Stepper(
-                    value: Binding(
-                        get: { rule.customDelayMs ?? 100 },
-                        set: { value in
-                            var copy = rule
-                            copy.customDelayMs = value
-                            onUpdate(copy)
-                        }
-                    ),
-                    in: 0...1000,
-                    step: 20
-                ) {
+                HStack(spacing: 6) {
                     Text("\(rule.customDelayMs ?? 100) ms")
                         .font(GlassMetrics.telemetryFont)
                         .foregroundStyle(.primary)
                         .frame(minWidth: 46, alignment: .trailing)
+
+                    Stepper(
+                        "Custom hover delay for \(rule.appName)",
+                        value: Binding(
+                            get: { rule.customDelayMs ?? 100 },
+                            set: { value in
+                                var copy = rule
+                                copy.customDelayMs = value
+                                onUpdate(copy)
+                            }
+                        ),
+                        in: 0...1000,
+                        step: 20
+                    )
+                    .labelsHidden()
+                    .accessibilityLabel("Custom hover delay for \(rule.appName)")
+                    .accessibilityValue("\(rule.customDelayMs ?? 100) milliseconds")
                 }
-                .frame(width: 118)
-                .accessibilityLabel("Custom hover delay for \(rule.appName)")
-                .accessibilityValue("\(rule.customDelayMs ?? 100) milliseconds")
+                .padding(.leading, 8)
+                .padding(.trailing, 4)
+                .padding(.vertical, 2)
+                .background {
+                    Capsule(style: .continuous)
+                        .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.05))
+                }
             }
 
             HStack(spacing: 6) {
@@ -1046,15 +1067,26 @@ private struct InspectorTab: View {
                 }
             } else {
                 SurfaceCard(padding: GlassMetrics.spacingXS) {
-                    List(filteredEntries) { entry in
-                        InspectorEntryRow(
-                            entry: entry,
-                            symbol: symbol(for: entry.outcome),
-                            label: label(for: entry.outcome),
-                            tint: color(for: entry.outcome)
-                        )
+                    List(Array(filteredEntries.enumerated()), id: \.element.id) { index, entry in
+                        VStack(spacing: 0) {
+                            InspectorEntryRow(
+                                entry: entry,
+                                symbol: symbol(for: entry.outcome),
+                                label: label(for: entry.outcome),
+                                tint: color(for: entry.outcome)
+                            )
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 10)
+
+                            if index < filteredEntries.count - 1 {
+                                Divider()
+                                    .opacity(0.24)
+                                    .padding(.horizontal, 10)
+                            }
+                        }
                         .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10))
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets())
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)

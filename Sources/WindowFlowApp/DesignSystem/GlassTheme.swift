@@ -197,14 +197,18 @@ private struct WFControlGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
         } else if #available(macOS 26.0, *) {
             let base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
             content
-                .glassEffect(base.interactive(interactive), in: shape)
+                .background {
+                    shape
+                        .fill(Color.clear)
+                        .glassEffect(base.interactive(interactive), in: shape)
+                }
                 .overlay(
                     shape.strokeBorder(
                         GlassColors.fallbackRimGradient(
                             for: colorScheme,
                             increasedContrast: contrast == .increased
                         ),
-                        lineWidth: contrast == .increased ? 1.0 : 0.65
+                        lineWidth: contrast == .increased ? 1.0 : 0.75
                     )
                 )
         } else {
@@ -223,9 +227,9 @@ private struct WFControlGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     }
 }
 
-/// Renders Control-Center-style Liquid Glass on macOS 26+ (`Glass.clear` with crisp
-/// optical rim highlight and subtle tint for strong text legibility), `.ultraThinMaterial`
-/// on macOS 14–15, and solid `controlBackgroundColor` when Reduce Transparency is enabled.
+/// Renders Control-Center-style translucent glass with crisp specular rim lighting
+/// without `.glassEffect(.clear)` sibling/header refraction artifacts during scrolling.
+/// Falls back to solid `controlBackgroundColor` when Reduce Transparency is enabled.
 private struct WFCardGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     let shape: S
     let tint: Color?
@@ -249,36 +253,32 @@ private struct WFCardGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
                         }
                 }
                 .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
-        } else if #available(macOS 26.0, *) {
-            let fillTint = tint?.opacity(colorScheme == .dark ? 0.14 : 0.08)
-                ?? GlassColors.cardFill(for: colorScheme, elevated: elevated)
-            content
-                .glassEffect(Glass.clear.tint(fillTint), in: shape)
-                .overlay(
-                    shape.strokeBorder(
-                        GlassColors.fallbackRimGradient(
-                            for: colorScheme,
-                            increasedContrast: increasedContrast
-                        ),
-                        lineWidth: increasedContrast ? 1.1 : 0.75
-                    )
-                )
-                .shadow(
-                    color: .black.opacity(colorScheme == .dark ? 0.24 : 0.06),
-                    radius: elevated ? 16 : 10,
-                    y: elevated ? 6 : 3
-                )
         } else {
             content
                 .background {
                     shape
-                        .fill(.ultraThinMaterial)
+                        .fill(
+                            colorScheme == .dark
+                                ? Color.white.opacity(elevated ? 0.085 : 0.06)
+                                : Color.white.opacity(elevated ? 0.62 : 0.48)
+                        )
                         .overlay {
-                            shape.fill(GlassColors.cardFill(for: colorScheme, elevated: elevated))
+                            // Subtle top-left optical sheen like Control Center glass panels.
+                            shape.fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(colorScheme == .dark ? 0.09 : 0.35),
+                                        Color.clear,
+                                        Color.black.opacity(colorScheme == .dark ? 0.08 : 0.02),
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
                         }
                         .overlay {
                             if let tint {
-                                shape.fill(tint.opacity(colorScheme == .dark ? 0.14 : 0.08))
+                                shape.fill(tint.opacity(colorScheme == .dark ? 0.16 : 0.10))
                             }
                         }
                 }
@@ -288,13 +288,13 @@ private struct WFCardGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
                             for: colorScheme,
                             increasedContrast: increasedContrast
                         ),
-                        lineWidth: increasedContrast ? 1.0 : 0.75
+                        lineWidth: increasedContrast ? 1.1 : 0.85
                     )
                 )
                 .shadow(
-                    color: .black.opacity(colorScheme == .dark ? 0.22 : 0.05),
-                    radius: elevated ? 14 : 8,
-                    y: elevated ? 5 : 2
+                    color: .black.opacity(colorScheme == .dark ? 0.26 : 0.07),
+                    radius: elevated ? 12 : 8,
+                    y: elevated ? 4 : 2
                 )
         }
     }
