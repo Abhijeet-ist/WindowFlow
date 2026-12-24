@@ -258,17 +258,13 @@ final class StatusBarController: NSObject, NSMenuDelegate, NSWindowDelegate {
         if settingsWindow == nil {
             let hosting = NSHostingController(rootView: SettingsView(coordinator: coordinator))
             let window = NSWindow(contentViewController: hosting)
-            window.title = "WindowFlow Settings"
-            window.setContentSize(NSSize(width: 720, height: 500))
-            window.minSize = NSSize(width: 680, height: 460)
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            window.isReleasedWhenClosed = false
+            GlassWindowChrome.configureSettingsWindow(window)
             window.delegate = self
-            window.center()
             settingsWindow = window
         }
-        settingsWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if let settingsWindow {
+            GlassWindowChrome.activateAppAndShow(settingsWindow)
+        }
     }
 
     @objc func openOnboarding() {
