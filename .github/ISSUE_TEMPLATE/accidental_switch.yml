@@ -1,0 +1,56 @@
+name: Accidental / missed switch
+description: Report an unintended window switch or a window that failed to focus.
+labels: ["bug", "switching"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please reproduce the switch once, then click **Settings → Inspector → Copy Report** and paste it below. Window titles appear in the report — feel free to redact sensitive titles before posting.
+
+  - type: dropdown
+    id: type
+    attributes:
+      label: Issue type
+      options:
+        - Accidental switch (should NOT have switched)
+        - Missed switch (should have switched)
+        - Activation not confirmed / wrong window raised
+    validations:
+      required: true
+
+  - type: input
+    id: apps
+    attributes:
+      label: Apps involved
+      placeholder: "e.g. Safari -> VS Code"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: preset
+    attributes:
+      label: Delay preset
+      options:
+        - Instant (40 ms)
+        - Balanced (100 ms)
+        - Calm (220 ms)
+        - Custom
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: WindowFlow & macOS version
+      placeholder: "e.g. v0.2.0 on macOS 27.2 (M4)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: report
+    attributes:
+      label: Inspector report
+      description: Paste output from **Settings → Inspector → Copy Report**.
+      render: text
+    validations:
+      required: true

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Privacy & Accessibility FAQ
+    url: https://github.com/Abhijeet-ist/WindowFlow/blob/main/PRIVACY.md
+    about: Learn how WindowFlow handles Accessibility access and local data.
+  - name: Roadmap
+    url: https://github.com/Abhijeet-ist/WindowFlow/blob/main/ROADMAP.md
+    about: Check planned features and intentional non-goals before requesting.
+  - name: Changelog
+    url: https://github.com/Abhijeet-ist/WindowFlow/blob/main/CHANGELOG.md
+    about: See what changed in the latest release.
