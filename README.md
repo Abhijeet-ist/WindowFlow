@@ -14,6 +14,7 @@ A lightweight, native menu bar utility built with Swift 6, SwiftUI, and AppKit t
   <img src="https://img.shields.io/badge/version-0.1.0-7c3aed?style=flat-square" alt="Version 0.1.0" />
   <img src="https://img.shields.io/badge/privacy-local--only-059669?style=flat-square" alt="Privacy: Local-Only" />
   <img src="https://img.shields.io/badge/APIs-public%20only-334155?style=flat-square" alt="Public APIs only" />
+  <img src="https://img.shields.io/badge/license-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" />
 </p>
 
 <p>
@@ -270,7 +271,12 @@ Contributions, bug reports, and ideas are welcome!
 - **Non-standard app windows** — Some cross-platform apps (e.g., certain Java, Electron, or custom overlay windows) may expose incomplete Accessibility data. Use **Per-App Rules** to exclude them if needed.
 - **Permission re-approval on rebuild** — Rebuilding an ad-hoc signed app can invalidate macOS Accessibility trust for that binary until re-granted.
 - **Out of scope by design** — Focus-without-raising (requires private APIs), window tiling, and hover focus for internal panes inside a single app are intentionally left out.
-- **No license file yet** — A repository license has not been added yet; check back before redistributing.
+
+---
+
+## License
+
+WindowFlow is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for the full license text.
 
 ---
 
