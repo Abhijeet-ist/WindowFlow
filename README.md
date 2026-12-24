@@ -35,12 +35,22 @@ swift run windowflow-probe --trials 40
 
 You can inspect candidate apps without switching using `--list`.
 
-### 3. Build and launch the menu bar app
+### 3. Build, test, and install to `/Applications`
+
+Run the release script to execute all unit tests, build and package `dist/WindowFlow.app`, install the latest version into `/Applications/WindowFlow.app`, and launch it:
 
 ```bash
-./scripts/build-app.sh debug
-open dist/WindowFlow.app
+./scripts/release.sh
 ```
 
-For a release build: `./scripts/build-app.sh release`.
+Options:
+- `--debug`: Build a debug bundle instead of release.
+- `--no-open`: Build, test, and install without launching afterward.
+
+To package `dist/WindowFlow.app` only (without testing or copying to `/Applications`):
+
+```bash
+./scripts/build-app.sh release
+open dist/WindowFlow.app
+```
 # WindowFlow
