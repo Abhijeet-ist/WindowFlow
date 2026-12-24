@@ -600,3 +600,28 @@ public enum EngineAction: Equatable, Sendable {
         timerFiredAt: TimeInterval
     )
 }
+
+/// Guards a single reused dwell timer so stale callbacks queued just before
+/// cancellation or re-arming never trigger an outdated evaluation.
+public struct DwellTimerGate: Equatable, Sendable {
+    public private(set) var scheduledFireNanoseconds: UInt64?
+
+    public init() {}
+
+    public mutating func arm(fireAtNanoseconds: UInt64) {
+        scheduledFireNanoseconds = fireAtNanoseconds
+    }
+
+    public mutating func cancel() {
+        scheduledFireNanoseconds = nil
+    }
+
+    /// Returns `true` and disarms if a deadline is currently armed and reached.
+    public mutating func consumeIfDue(nowNanoseconds: UInt64) -> Bool {
+        guard let fireAt = scheduledFireNanoseconds, nowNanoseconds >= fireAt else {
+            return false
+        }
+        scheduledFireNanoseconds = nil
+        return true
+    }
+}

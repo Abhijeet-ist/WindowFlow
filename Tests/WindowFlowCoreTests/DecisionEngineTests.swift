@@ -510,4 +510,33 @@ struct DecisionEngineTests {
         #expect(excludedRes.action == .none)
         #expect(excludedRes.entry?.reason == .appExcluded("Excluded"))
     }
+
+    @Test("DwellTimerGate rejects stale evaluations after cancel, re-arm, or prior fire")
+    func dwellTimerGateRejectsStaleFires() {
+        var gate = DwellTimerGate()
+
+        // Never armed
+        #expect(gate.consumeIfDue(nowNanoseconds: 1_000_000_000) == false)
+
+        // Armed and fired on time
+        gate.arm(fireAtNanoseconds: 100_000_000)
+        #expect(gate.consumeIfDue(nowNanoseconds: 99_999_999) == false)
+        #expect(gate.consumeIfDue(nowNanoseconds: 100_000_000) == true)
+        // Double fire rejected
+        #expect(gate.consumeIfDue(nowNanoseconds: 105_000_000) == false)
+
+        // Cancel prevents stale queued handler from firing
+        gate.arm(fireAtNanoseconds: 200_000_000)
+        gate.cancel()
+        #expect(gate.consumeIfDue(nowNanoseconds: 200_000_000) == false)
+        #expect(gate.consumeIfDue(nowNanoseconds: 500_000_000) == false)
+
+        // Re-arm pushes deadline forward; old deadline fire is rejected, new deadline fires once
+        gate.arm(fireAtNanoseconds: 300_000_000)
+        gate.arm(fireAtNanoseconds: 450_000_000)
+        #expect(gate.consumeIfDue(nowNanoseconds: 300_000_000) == false)
+        #expect(gate.consumeIfDue(nowNanoseconds: 449_999_999) == false)
+        #expect(gate.consumeIfDue(nowNanoseconds: 450_000_000) == true)
+        #expect(gate.consumeIfDue(nowNanoseconds: 460_000_000) == false)
+    }
 }

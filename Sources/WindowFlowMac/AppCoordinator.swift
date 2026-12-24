@@ -25,6 +25,7 @@ public final class AppCoordinator {
     public let inputMonitor = InputMonitor()
 
     private var dwellTimer: DispatchSourceTimer?
+    private var dwellTimerGate = DwellTimerGate()
     private var permissionTimer: Timer?
     private var pickerTimer: Timer?
     private var pauseExpiryTimer: DispatchSourceTimer?
@@ -48,6 +49,7 @@ public final class AppCoordinator {
     }
 
     isolated deinit {
+        dwellTimer?.cancel()
         permissionTimer?.invalidate()
         pauseExpiryTimer?.cancel()
         if let wakeObserver {
@@ -467,21 +469,33 @@ public final class AppCoordinator {
     }
 
     private func scheduleDwellTimer(afterMs: Int) {
-        cancelDwellTimer()
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        let delay = DispatchTime.now() + .milliseconds(max(1, afterMs))
-        timer.schedule(deadline: delay)
-        timer.setEventHandler { [weak self] in
-            self?.dwellTimer = nil
-            self?.evaluateNow()
+        let timer: DispatchSourceTimer
+        if let existing = dwellTimer {
+            timer = existing
+        } else {
+            let created = DispatchSource.makeTimerSource(queue: .main)
+            created.setEventHandler { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    guard self.dwellTimerGate.consumeIfDue(nowNanoseconds: DispatchTime.now().uptimeNanoseconds) else {
+                        return
+                    }
+                    self.evaluateNow()
+                }
+            }
+            created.resume()
+            dwellTimer = created
+            timer = created
         }
-        dwellTimer = timer
-        timer.resume()
+
+        let deadline = DispatchTime.now() + .milliseconds(max(1, afterMs))
+        dwellTimerGate.arm(fireAtNanoseconds: deadline.uptimeNanoseconds)
+        timer.schedule(deadline: deadline, repeating: .never, leeway: .milliseconds(5))
     }
 
     private func cancelDwellTimer() {
-        dwellTimer?.cancel()
-        dwellTimer = nil
+        dwellTimerGate.cancel()
+        dwellTimer?.schedule(deadline: .distantFuture, repeating: .never)
     }
 
     private func evaluateNow() {
