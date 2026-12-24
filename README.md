@@ -131,7 +131,36 @@ All window inspection and raising runs on a dedicated background serial queue (`
 
 > **Latest release:** [**WindowFlow v0.2.0 — Liquid Glass Edition**](https://github.com/Abhijeet-ist/WindowFlow/releases/tag/v0.2.0) · [Project Homepage](https://abhijeet-ist.github.io/WindowFlow/) · [All Releases](https://github.com/Abhijeet-ist/WindowFlow/releases)
 
-### Option A: Download Prebuilt Release (Apple Silicon)
+### Option A: Install via Homebrew (Apple Silicon)
+
+```bash
+brew install --cask abhijeet-ist/tap/windowflow
+```
+
+Or add the tap first:
+
+```bash
+brew tap Abhijeet-ist/tap
+brew install --cask windowflow
+```
+
+**Update:**
+
+```bash
+brew update && brew upgrade --cask windowflow
+```
+
+**After installing:**
+1. Open **WindowFlow** from `/Applications` (or Spotlight).
+2. Because builds are ad-hoc signed and not notarized, if macOS Gatekeeper blocks the first launch, open **System Settings → Privacy & Security → Open Anyway** or run:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/WindowFlow.app
+   ```
+3. Grant Accessibility access in **System Settings → Privacy & Security → Accessibility → WindowFlow**.
+
+> Tap repository: [Abhijeet-ist/homebrew-tap](https://github.com/Abhijeet-ist/homebrew-tap)
+
+### Option B: Download Prebuilt Release (Apple Silicon)
 
 1. Download **`WindowFlow-0.2.0-arm64.dmg`** (or `.zip`) from the [v0.2.0 release page](https://github.com/Abhijeet-ist/WindowFlow/releases/tag/v0.2.0).
 2. Drag **WindowFlow.app** into `/Applications` and launch it.
@@ -146,7 +175,7 @@ All window inspection and raising runs on a dedicated background serial queue (`
    grep "$artifact" SHA256SUMS.txt | shasum -a 256 -c -
    ```
 
-### Option B: Quick Install from Source into `/Applications`
+### Option C: Quick Install from Source into `/Applications`
 
 Clone the repository and run the release script:
 
