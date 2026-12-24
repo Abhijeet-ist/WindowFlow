@@ -139,9 +139,11 @@ All window inspection and raising runs on a dedicated background serial queue (`
    ```bash
    xattr -dr com.apple.quarantine /Applications/WindowFlow.app
    ```
-4. Verify integrity (optional) against `SHA256SUMS.txt`:
+4. Download `SHA256SUMS.txt` from the release and verify the artifact you chose:
    ```bash
-   shasum -a 256 -c SHA256SUMS.txt
+   artifact="WindowFlow-0.2.0-arm64.dmg" # use .zip if you downloaded the ZIP
+   curl -LO https://github.com/Abhijeet-ist/WindowFlow/releases/download/v0.2.0/SHA256SUMS.txt
+   grep "$artifact" SHA256SUMS.txt | shasum -a 256 -c -
    ```
 
 ### Option B: Quick Install from Source into `/Applications`
