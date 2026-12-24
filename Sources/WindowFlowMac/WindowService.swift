@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import os
 import WindowFlowCore
 
 /// Handles all Accessibility and CoreGraphics window inspection, raising, and verification
@@ -83,11 +84,21 @@ public final class WindowService: @unchecked Sendable {
         }
     }
 
+    private static let cachedPrimaryDisplayHeight = OSAllocatedUnfairLock<CGFloat>(
+        initialState: CGDisplayBounds(CGMainDisplayID()).height
+    )
+
     // MARK: - Coordinate Conversion
+
+    /// Refreshes the cached main display height (call on `NSApplication.didChangeScreenParametersNotification`).
+    public static func refreshPrimaryDisplayHeight() {
+        let height = CGDisplayBounds(CGMainDisplayID()).height
+        cachedPrimaryDisplayHeight.withLock { $0 = height }
+    }
 
     /// Converts AppKit screen coordinates (bottom-left origin) to CG/AX coordinates (top-left origin).
     public static func cgPoint(fromAppKitScreenPoint point: NSPoint) -> CGPoint {
-        let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
+        let primaryHeight = cachedPrimaryDisplayHeight.withLock { $0 }
         return CGPoint(x: point.x, y: primaryHeight - point.y)
     }
 

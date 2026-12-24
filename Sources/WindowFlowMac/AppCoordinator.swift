@@ -31,6 +31,7 @@ public final class AppCoordinator {
     private var wakeObserver: NSObjectProtocol?
     private var activationObserver: NSObjectProtocol?
     private var accessibilityNotificationObserver: NSObjectProtocol?
+    private var screenParametersObserver: NSObjectProtocol?
 
     public init(settingsStore: SettingsStore = SettingsStore()) {
         self.settingsStore = settingsStore
@@ -57,6 +58,9 @@ public final class AppCoordinator {
         }
         if let accessibilityNotificationObserver {
             DistributedNotificationCenter.default().removeObserver(accessibilityNotificationObserver)
+        }
+        if let screenParametersObserver {
+            NotificationCenter.default.removeObserver(screenParametersObserver)
         }
     }
 
@@ -275,19 +279,16 @@ public final class AppCoordinator {
     // MARK: - Internal Wiring
 
     private func configureCallbacks() {
-        inputMonitor.onPointerMoved = { [weak self] _, timestamp in
-            guard let self else { return }
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let point = NSEvent.mouseLocation
-                let cg = WindowService.cgPoint(fromAppKitScreenPoint: point)
-                let action = self.engine.handlePointerMoved(
-                    to: PointerPoint(x: Double(cg.x), y: Double(cg.y)),
-                    timestamp: timestamp,
-                    settings: self.settings,
-                    now: Date()
-                )
-                self.handleEngineAction(action)
+        // NSEvent global monitor callbacks registered on the main run loop execute on the main thread.
+        inputMonitor.onPointerMoved = { [weak self] point, timestamp in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.handlePointerMoved(appKitPoint: point, timestamp: timestamp)
+                }
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.handlePointerMoved(appKitPoint: point, timestamp: timestamp)
+                }
             }
         }
 
@@ -305,6 +306,18 @@ public final class AppCoordinator {
                 }
             }
         }
+    }
+
+    private func handlePointerMoved(appKitPoint: NSPoint, timestamp: TimeInterval) {
+        let cg = WindowService.cgPoint(fromAppKitScreenPoint: appKitPoint)
+        let now = settings.pausedUntil != nil ? Date() : .distantPast
+        let action = engine.handlePointerMoved(
+            to: PointerPoint(x: Double(cg.x), y: Double(cg.y)),
+            timestamp: timestamp,
+            settings: settings,
+            now: now
+        )
+        handleEngineAction(action)
     }
 
     private func syncPermissionWatcher() {
@@ -368,6 +381,15 @@ public final class AppCoordinator {
                 self?.recheckAccessibility()
             }
         }
+
+        screenParametersObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            WindowService.refreshPrimaryDisplayHeight()
+        }
+        WindowService.refreshPrimaryDisplayHeight()
     }
 
     private func refreshFrontmostApp() {
