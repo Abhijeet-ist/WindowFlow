@@ -44,6 +44,8 @@ final class SettingsUIState {
 struct SettingsView: View {
     @Bindable var coordinator: AppCoordinator
     private let uiState = SettingsUIState()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     enum SettingsTab: String, CaseIterable, Identifiable {
         case general = "General"
@@ -75,28 +77,27 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var ui = uiState
 
-        Group {
-            switch uiState.selectedTab {
-            case .general:
-                GeneralSettingsTab(coordinator: coordinator, uiState: uiState)
-            case .apps:
-                AppsSettingsTab(coordinator: coordinator, uiState: uiState)
-                    .padding(GlassMetrics.spacingXL)
-            case .guards:
-                GuardsSettingsTab(coordinator: coordinator)
-            case .inspector:
-                InspectorTab(coordinator: coordinator, uiState: uiState)
-                    .padding(GlassMetrics.spacingXL)
+        ZStack {
+            GlassWindowBackground()
+
+            VStack(spacing: 0) {
+                headerBar(selection: $ui.selectedTab)
+                    .padding(.top, 14)
+                    .padding(.bottom, 6)
+
+                tabContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .id(uiState.selectedTab)
+                    .transition(reduceMotion ? .identity : .opacity)
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: uiState.selectedTab)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .windowBackgroundColor))
         .background {
             // Invisible tab shortcuts (Cmd-1…Cmd-4) hidden from VoiceOver and Tab focus order.
             HStack(spacing: 0) {
                 ForEach(SettingsTab.allCases) { tab in
                     Button(tab.rawValue) {
-                        uiState.selectedTab = tab
+                        selectTab(tab)
                     }
                     .keyboardShortcut(tab.shortcutKey, modifiers: .command)
                 }
@@ -106,18 +107,60 @@ struct SettingsView: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Section", selection: $ui.selectedTab) {
-                    ForEach(SettingsTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 340)
-                .accessibilityLabel("Settings section")
+    }
+
+    private func selectTab(_ tab: SettingsTab) {
+        guard uiState.selectedTab != tab else { return }
+        if reduceMotion {
+            uiState.selectedTab = tab
+        } else {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+                uiState.selectedTab = tab
             }
+        }
+    }
+
+    private func headerBar(selection: Binding<SettingsTab>) -> some View {
+        HStack {
+            Spacer(minLength: 76)
+            LiquidGlassSegmentedTabs(
+                tabs: SettingsTab.allCases,
+                selection: selection,
+                label: { $0.rawValue },
+                icon: { $0.icon }
+            )
+            Spacer(minLength: 76)
+        }
+        .padding(.horizontal, GlassMetrics.spacingL)
+    }
+
+    @ViewBuilder
+    private var tabContent: some View {
+        let content = Group {
+            switch uiState.selectedTab {
+            case .general:
+                GeneralSettingsTab(coordinator: coordinator, uiState: uiState)
+            case .apps:
+                AppsSettingsTab(coordinator: coordinator, uiState: uiState)
+                    .padding(.horizontal, GlassMetrics.spacingXL)
+                    .padding(.top, GlassMetrics.spacingM)
+                    .padding(.bottom, GlassMetrics.spacingXL)
+            case .guards:
+                GuardsSettingsTab(coordinator: coordinator)
+            case .inspector:
+                InspectorTab(coordinator: coordinator, uiState: uiState)
+                    .padding(.horizontal, GlassMetrics.spacingXL)
+                    .padding(.top, GlassMetrics.spacingM)
+                    .padding(.bottom, GlassMetrics.spacingXL)
+            }
+        }
+
+        if #available(macOS 26.0, *), !reduceTransparency {
+            GlassEffectContainer(spacing: 12) {
+                content
+            }
+        } else {
+            content
         }
     }
 }
@@ -441,16 +484,22 @@ private struct PresetOptionCard: View {
         }
     }
 
+    private var symbol: String {
+        switch preset {
+        case .instant: return "bolt.fill"
+        case .balanced: return "gauge.medium"
+        case .calm: return "leaf.fill"
+        }
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: GlassMetrics.radiusNested, style: .continuous)
         let accent = GlassColors.accent(for: colorScheme)
 
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center) {
-                    Text(preset.displayName)
-                        .font(GlassMetrics.rowLabelFont.weight(.semibold))
-                        .foregroundStyle(.primary)
+                    GlassIconBadge(symbol: symbol, isActive: isSelected, activeTint: accent, size: 32)
                     Spacer(minLength: GlassMetrics.spacingXS)
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 14, weight: .semibold))
@@ -458,14 +507,18 @@ private struct PresetOptionCard: View {
                         .accessibilityHidden(true)
                 }
 
-                Text("\(preset.delayMs) ms")
-                    .font(GlassMetrics.metricValueFont)
-                    .foregroundStyle(isSelected ? accent : .primary)
-
-                Text(shortSubtitle)
-                    .font(GlassMetrics.rowSubtitleFont)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(preset.displayName)
+                        .font(GlassMetrics.rowLabelFont.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text("\(preset.delayMs) ms")
+                        .font(GlassMetrics.metricValueFont)
+                        .foregroundStyle(isSelected ? accent : .primary)
+                    Text(shortSubtitle)
+                        .font(GlassMetrics.rowSubtitleFont)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             .padding(GlassMetrics.spacingM)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -475,25 +528,30 @@ private struct PresetOptionCard: View {
                 } else {
                     shape.fill(
                         isSelected
-                            ? accent.opacity(colorScheme == .dark ? 0.16 : 0.09)
+                            ? accent.opacity(colorScheme == .dark ? 0.22 : 0.12)
                             : (isHovered
-                                ? (colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.04))
-                                : (colorScheme == .dark ? Color.white.opacity(0.04) : Color.black.opacity(0.025)))
+                                ? (colorScheme == .dark ? Color.white.opacity(0.11) : Color.white.opacity(0.45))
+                                : (colorScheme == .dark ? Color.white.opacity(0.05) : Color.white.opacity(0.24)))
                     )
                 }
             }
             .overlay {
                 shape.strokeBorder(
                     isSelected
-                        ? accent
-                        : GlassColors.cardBorder(for: colorScheme, increasedContrast: contrast == .increased),
-                    lineWidth: isSelected ? 1.5 : (contrast == .increased ? 1.0 : 0.75)
+                        ? AnyShapeStyle(accent)
+                        : AnyShapeStyle(
+                            GlassColors.fallbackRimGradient(
+                                for: colorScheme,
+                                increasedContrast: contrast == .increased
+                            )
+                        ),
+                    lineWidth: isSelected ? 1.5 : (contrast == .increased ? 1.0 : 0.7)
                 )
             }
             .shadow(
                 color: (isSelected && !reduceTransparency) ? GlassColors.accentGlow(for: colorScheme) : .clear,
-                radius: 8,
-                y: 2
+                radius: 10,
+                y: 3
             )
             .contentShape(shape)
         }
@@ -926,16 +984,15 @@ private struct InspectorTab: View {
             }
 
             HStack(spacing: GlassMetrics.spacingM) {
-                Picker("Filter decisions", selection: $uiState.outcomeFilter) {
-                    Text("All").tag(DecisionOutcome?.none)
-                    Text("Switched").tag(Optional(DecisionOutcome.switched))
-                    Text("Skipped").tag(Optional(DecisionOutcome.skipped))
-                    Text("Waiting").tag(Optional(DecisionOutcome.waiting))
-                    Text("Failed").tag(Optional(DecisionOutcome.failed))
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 380)
+                LiquidGlassSegmentedTabs(
+                    tabs: InspectorFilterOption.allCases,
+                    selection: Binding(
+                        get: { InspectorFilterOption(outcome: uiState.outcomeFilter) },
+                        set: { uiState.outcomeFilter = $0.outcome }
+                    ),
+                    label: { $0.title },
+                    compact: true
+                )
                 .accessibilityLabel("Filter decisions by outcome")
 
                 Spacer(minLength: GlassMetrics.spacingS)
@@ -1043,6 +1100,37 @@ private struct InspectorTab: View {
         case .skipped: return "Skipped"
         case .waiting: return "Waiting"
         case .failed: return "Failed"
+        }
+    }
+}
+
+private enum InspectorFilterOption: String, CaseIterable, Identifiable {
+    case all = "All"
+    case switched = "Switched"
+    case skipped = "Skipped"
+    case waiting = "Waiting"
+    case failed = "Failed"
+
+    var id: String { rawValue }
+    var title: String { rawValue }
+
+    var outcome: DecisionOutcome? {
+        switch self {
+        case .all: return nil
+        case .switched: return .switched
+        case .skipped: return .skipped
+        case .waiting: return .waiting
+        case .failed: return .failed
+        }
+    }
+
+    init(outcome: DecisionOutcome?) {
+        switch outcome {
+        case .none: self = .all
+        case .switched: self = .switched
+        case .skipped: self = .skipped
+        case .waiting: self = .waiting
+        case .failed: self = .failed
         }
     }
 }

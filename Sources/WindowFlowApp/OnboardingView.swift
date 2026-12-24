@@ -394,11 +394,6 @@ private struct PracticeWindowCard: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: GlassMetrics.radiusNested, style: .continuous)
         let accent = GlassColors.accent(for: colorScheme)
-        let strokeColor: Color = isActive
-            ? accent
-            : (isPending
-                ? accent.opacity(0.65)
-                : GlassColors.cardBorder(for: colorScheme, increasedContrast: contrast == .increased))
 
         VStack(alignment: .leading, spacing: GlassMetrics.spacingM) {
             HStack(spacing: 6) {
@@ -453,7 +448,19 @@ private struct PracticeWindowCard: View {
             }
         }
         .overlay {
-            shape.strokeBorder(strokeColor, lineWidth: isActive ? 1.8 : (isPending ? 1.4 : 1.0))
+            if isActive {
+                shape.strokeBorder(accent, lineWidth: 1.8)
+            } else if isPending {
+                shape.strokeBorder(accent.opacity(0.65), lineWidth: 1.4)
+            } else {
+                shape.strokeBorder(
+                    GlassColors.fallbackRimGradient(
+                        for: colorScheme,
+                        increasedContrast: contrast == .increased
+                    ),
+                    lineWidth: 1.0
+                )
+            }
         }
         .shadow(
             color: (isActive && !reduceTransparency) ? GlassColors.accentGlow(for: colorScheme) : .black.opacity(isActive ? 0.18 : 0.06),

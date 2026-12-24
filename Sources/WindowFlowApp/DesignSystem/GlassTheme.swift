@@ -12,17 +12,18 @@ enum GlassMetrics {
     static let spacingXL: CGFloat = 20
     static let spacingXXL: CGFloat = 24
 
-    static let radiusWindow: CGFloat = 20
-    static let radiusCard: CGFloat = 16
-    static let radiusNested: CGFloat = 12
-    static let radiusSquircle: CGFloat = 8
+    static let radiusWindow: CGFloat = 24
+    static let radiusCard: CGFloat = 20
+    static let radiusNested: CGFloat = 16
+    static let radiusSquircle: CGFloat = 10
 
     static let compactCircleSize: CGFloat = 30
-    static let heroCircleSize: CGFloat = 36
-    static let iconSquircleSize: CGFloat = 28
+    static let badgeCircleSize: CGFloat = 34
+    static let heroCircleSize: CGFloat = 42
+    static let iconSquircleSize: CGFloat = 32
 
-    static let settingsDefaultSize = NSSize(width: 760, height: 540)
-    static let settingsMinSize = NSSize(width: 700, height: 490)
+    static let settingsDefaultSize = NSSize(width: 780, height: 560)
+    static let settingsMinSize = NSSize(width: 700, height: 500)
     static let onboardingDefaultSize = NSSize(width: 620, height: 520)
 
     static let heroTitleFont = Font.system(size: 18, weight: .semibold)
@@ -49,7 +50,7 @@ enum GlassColors {
     /// Soft indigo/violet glow reserved for active preset rings and Onboarding Practice preview.
     static func accentGlow(for scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0xA7 / 255, green: 0x8B / 255, blue: 0xFA / 255, opacity: 0.32) // #A78BFA
+            ? Color(red: 0xA7 / 255, green: 0x8B / 255, blue: 0xFA / 255, opacity: 0.34) // #A78BFA
             : Color(red: 0x7C / 255, green: 0x6A / 255, blue: 0xF6 / 255, opacity: 0.28) // #7C6AF6
     }
 
@@ -77,13 +78,13 @@ enum GlassColors {
             : Color(red: 0x1D / 255, green: 0x4E / 255, blue: 0xD8 / 255) // #1D4ED8
     }
 
-    // MARK: - Surface & Fallback Rim Tokens
+    // MARK: - Surface & Optical Specular Rim Tokens
 
     static func cardFill(for scheme: ColorScheme, elevated: Bool = false) -> Color {
         if scheme == .dark {
-            return Color.white.opacity(elevated ? 0.10 : 0.06)
+            return Color.white.opacity(elevated ? 0.08 : 0.045)
         } else {
-            return Color.white.opacity(elevated ? 0.66 : 0.48)
+            return Color.white.opacity(elevated ? 0.48 : 0.34)
         }
     }
 
@@ -92,19 +93,19 @@ enum GlassColors {
             return Color(nsColor: .separatorColor)
         }
         return scheme == .dark
-            ? Color.white.opacity(0.14)
-            : Color.black.opacity(0.09)
+            ? Color.white.opacity(0.18)
+            : Color.white.opacity(0.65)
     }
 
-    /// Directional specular stroke used only on the macOS 14–15 fallback.
+    /// Directional Control-Center-style optical rim gradient (bright top-left & bottom-right arcs).
     static func fallbackRimGradient(for scheme: ColorScheme, increasedContrast: Bool) -> LinearGradient {
-        let boost = increasedContrast ? 0.20 : 0.0
+        let boost = increasedContrast ? 0.22 : 0.0
         if scheme == .dark {
             return LinearGradient(
                 colors: [
-                    Color.white.opacity(min(1, 0.32 + boost)),
-                    Color.white.opacity(min(1, 0.06 + boost * 0.5)),
-                    Color.white.opacity(min(1, 0.20 + boost)),
+                    Color.white.opacity(min(1, 0.38 + boost)),
+                    Color.white.opacity(min(1, 0.07 + boost * 0.4)),
+                    Color.white.opacity(min(1, 0.22 + boost)),
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -112,9 +113,9 @@ enum GlassColors {
         } else {
             return LinearGradient(
                 colors: [
-                    Color.white.opacity(0.88),
-                    Color.white.opacity(0.18),
-                    Color.white.opacity(0.58),
+                    Color.white.opacity(0.92),
+                    Color.white.opacity(0.26),
+                    Color.white.opacity(0.68),
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -126,30 +127,30 @@ enum GlassColors {
 
     static func onboardingCanvasTop(for scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0x0D / 255, green: 0x11 / 255, blue: 0x1A / 255, opacity: 0.55)
-            : Color(red: 0xEE / 255, green: 0xF1 / 255, blue: 0xF8 / 255, opacity: 0.42)
+            ? Color(red: 0x0D / 255, green: 0x11 / 255, blue: 0x1A / 255, opacity: 0.35)
+            : Color(red: 0xEE / 255, green: 0xF1 / 255, blue: 0xF8 / 255, opacity: 0.32)
     }
 
     static func onboardingCanvasBottom(for scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0x15 / 255, green: 0x18 / 255, blue: 0x29 / 255, opacity: 0.50)
-            : Color(red: 0xE3 / 255, green: 0xE6 / 255, blue: 0xF4 / 255, opacity: 0.38)
+            ? Color(red: 0x15 / 255, green: 0x18 / 255, blue: 0x29 / 255, opacity: 0.32)
+            : Color(red: 0xE3 / 255, green: 0xE6 / 255, blue: 0xF4 / 255, opacity: 0.28)
     }
 
     static func onboardingOrbPrimary(for scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0x63 / 255, green: 0x66 / 255, blue: 0xF1 / 255, opacity: 0.18)
-            : Color(red: 0x7C / 255, green: 0x83 / 255, blue: 0xFF / 255, opacity: 0.12)
+            ? Color(red: 0x63 / 255, green: 0x66 / 255, blue: 0xF1 / 255, opacity: 0.16)
+            : Color(red: 0x7C / 255, green: 0x83 / 255, blue: 0xFF / 255, opacity: 0.14)
     }
 
     static func onboardingOrbSecondary(for scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0x8B / 255, green: 0x5C / 255, blue: 0xF6 / 255, opacity: 0.12)
-            : Color(red: 0xB0 / 255, green: 0x84 / 255, blue: 0xF5 / 255, opacity: 0.08)
+            ? Color(red: 0x8B / 255, green: 0x5C / 255, blue: 0xF6 / 255, opacity: 0.11)
+            : Color(red: 0xB0 / 255, green: 0x84 / 255, blue: 0xF5 / 255, opacity: 0.10)
     }
 }
 
-// MARK: - Availability-Gated Control Styles
+// MARK: - Availability-Gated Control & Glass Surface Styles
 
 private struct WFGlassButtonStyleModifier: ViewModifier {
     let prominent: Bool
@@ -177,9 +178,8 @@ private struct WFGlassButtonStyleModifier: ViewModifier {
     }
 }
 
-/// Applies native Liquid Glass only to interactive controls or floating chrome on macOS 26+,
-/// falling back to standard material + specular rim on macOS 14–15, or solid fill when
-/// Reduce Transparency is enabled.
+/// Applies genuine native macOS 26+ Liquid Glass (`Glass.regular` / `.clear`) with an
+/// optical specular rim fallback on macOS 14–15 and a solid surface when Reduce Transparency is on.
 private struct WFControlGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     let shape: S
     let tint: Color?
@@ -196,7 +196,17 @@ private struct WFControlGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
                 .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
         } else if #available(macOS 26.0, *) {
             let base = tint.map { Glass.regular.tint($0) } ?? Glass.regular
-            content.glassEffect(base.interactive(interactive), in: shape)
+            content
+                .glassEffect(base.interactive(interactive), in: shape)
+                .overlay(
+                    shape.strokeBorder(
+                        GlassColors.fallbackRimGradient(
+                            for: colorScheme,
+                            increasedContrast: contrast == .increased
+                        ),
+                        lineWidth: contrast == .increased ? 1.0 : 0.65
+                    )
+                )
         } else {
             content
                 .background(.thinMaterial, in: shape)
@@ -213,19 +223,105 @@ private struct WFControlGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     }
 }
 
+/// Renders Control-Center-style Liquid Glass on macOS 26+ (`Glass.clear` with crisp
+/// optical rim highlight and subtle tint for strong text legibility), `.ultraThinMaterial`
+/// on macOS 14–15, and solid `controlBackgroundColor` when Reduce Transparency is enabled.
+private struct WFCardGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let tint: Color?
+    let elevated: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let increasedContrast = contrast == .increased
+        if reduceTransparency {
+            content
+                .background {
+                    shape
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                        .overlay {
+                            if let tint {
+                                shape.fill(tint.opacity(0.10))
+                            }
+                        }
+                }
+                .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
+        } else if #available(macOS 26.0, *) {
+            let fillTint = tint?.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                ?? GlassColors.cardFill(for: colorScheme, elevated: elevated)
+            content
+                .glassEffect(Glass.clear.tint(fillTint), in: shape)
+                .overlay(
+                    shape.strokeBorder(
+                        GlassColors.fallbackRimGradient(
+                            for: colorScheme,
+                            increasedContrast: increasedContrast
+                        ),
+                        lineWidth: increasedContrast ? 1.1 : 0.75
+                    )
+                )
+                .shadow(
+                    color: .black.opacity(colorScheme == .dark ? 0.24 : 0.06),
+                    radius: elevated ? 16 : 10,
+                    y: elevated ? 6 : 3
+                )
+        } else {
+            content
+                .background {
+                    shape
+                        .fill(.ultraThinMaterial)
+                        .overlay {
+                            shape.fill(GlassColors.cardFill(for: colorScheme, elevated: elevated))
+                        }
+                        .overlay {
+                            if let tint {
+                                shape.fill(tint.opacity(colorScheme == .dark ? 0.14 : 0.08))
+                            }
+                        }
+                }
+                .overlay(
+                    shape.strokeBorder(
+                        GlassColors.fallbackRimGradient(
+                            for: colorScheme,
+                            increasedContrast: increasedContrast
+                        ),
+                        lineWidth: increasedContrast ? 1.0 : 0.75
+                    )
+                )
+                .shadow(
+                    color: .black.opacity(colorScheme == .dark ? 0.22 : 0.05),
+                    radius: elevated ? 14 : 8,
+                    y: elevated ? 5 : 2
+                )
+        }
+    }
+}
+
 extension View {
     /// Native Liquid Glass button on macOS 26+, standard bordered button on macOS 14–15.
     func wfGlassButtonStyle(prominent: Bool = false) -> some View {
         modifier(WFGlassButtonStyleModifier(prominent: prominent))
     }
 
-    /// Native Liquid Glass effect for custom controls/chrome only (never cards, rows, or backgrounds).
+    /// Native Liquid Glass effect for interactive controls, pills, and floating chrome.
     func wfControlGlassSurface<S: InsettableShape>(
         in shape: S,
         tint: Color? = nil,
         interactive: Bool = true
     ) -> some View {
         modifier(WFControlGlassSurfaceModifier(shape: shape, tint: tint, interactive: interactive))
+    }
+
+    /// Control-Center-style translucent glass surface for WindowFlow cards and tiles.
+    func wfCardGlassSurface<S: InsettableShape>(
+        in shape: S,
+        tint: Color? = nil,
+        elevated: Bool = false
+    ) -> some View {
+        modifier(WFCardGlassSurfaceModifier(shape: shape, tint: tint, elevated: elevated))
     }
 
     /// Runs an animation only when Reduce Motion is disabled.
