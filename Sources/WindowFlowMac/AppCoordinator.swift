@@ -36,6 +36,9 @@ public final class AppCoordinator {
     private var terminationObserver: NSObjectProtocol?
     private var accessibilityNotificationObserver: NSObjectProtocol?
     private var screenParametersObserver: NSObjectProtocol?
+    private let settingsIOQueue = DispatchQueue(label: "com.windowflow.settings-io", qos: .utility)
+    private var pendingSaveWorkItem: DispatchWorkItem?
+    private var pendingSettingsSnapshot: WindowFlowSettings?
 
     public init(settingsStore: SettingsStore = SettingsStore()) {
         self.settingsStore = settingsStore
@@ -52,6 +55,7 @@ public final class AppCoordinator {
     }
 
     isolated deinit {
+        pendingSaveWorkItem?.cancel()
         dwellTimer?.cancel()
         permissionTimer?.invalidate()
         pauseExpiryTimer?.cancel()
@@ -124,12 +128,50 @@ public final class AppCoordinator {
         mutate(&settings)
         inputMonitor.pauseKey = settings.pauseKey
         inputMonitor.typingGuardEnabled = settings.typingGuardEnabled
-        do {
-            try settingsStore.save(settings)
-        } catch {
-            lastStatusMessage = "Could not save settings: \(error.localizedDescription)"
-        }
+        scheduleSettingsSave(settings)
         syncMonitoringState()
+    }
+
+    private func scheduleSettingsSave(_ snapshot: WindowFlowSettings) {
+        pendingSettingsSnapshot = snapshot
+        pendingSaveWorkItem?.cancel()
+
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pendingSaveWorkItem = nil
+                guard let toSave = self.pendingSettingsSnapshot else { return }
+                self.pendingSettingsSnapshot = nil
+                let store = self.settingsStore
+                self.settingsIOQueue.async { [weak self] in
+                    do {
+                        try store.save(toSave)
+                    } catch {
+                        let message = "Could not save settings: \(error.localizedDescription)"
+                        DispatchQueue.main.async { [weak self] in
+                            self?.lastStatusMessage = message
+                        }
+                    }
+                }
+            }
+        }
+        pendingSaveWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(300), execute: item)
+    }
+
+    /// Synchronously flushes any debounced settings save onto the serial I/O queue.
+    /// Call from `applicationWillTerminate` so pending changes are persisted without reordering.
+    public func flushPendingSettingsSave() {
+        pendingSaveWorkItem?.cancel()
+        pendingSaveWorkItem = nil
+        let toSave = pendingSettingsSnapshot
+        pendingSettingsSnapshot = nil
+        let store = settingsStore
+        settingsIOQueue.sync {
+            if let toSave {
+                try? store.save(toSave)
+            }
+        }
     }
 
     public func applyPreset(_ preset: DelayPreset) {
@@ -431,7 +473,7 @@ public final class AppCoordinator {
     private func syncMonitoringState(now: Date = Date()) {
         if settings.enabled, let pausedUntil = settings.pausedUntil, pausedUntil <= now {
             settings.pausedUntil = nil
-            try? settingsStore.save(settings)
+            scheduleSettingsSave(settings)
         }
 
         syncPauseExpiryTimer(now: now)
