@@ -708,4 +708,105 @@ struct DecisionEngineTests {
             #expect(stagedEntry?.reason == full.entry?.reason)
         }
     }
+
+    @Test("Disabled guards bypass blocking checks and respectKeyboardSwitching toggle works")
+    func disabledGuardsBypassBlocking() {
+        let engine = DecisionEngine()
+        var settings = WindowFlowSettings(
+            hoverDelayMs: 100,
+            pauseInFullScreen: false,
+            typingGuardEnabled: false,
+            menuGuardEnabled: false,
+            dragGuardEnabled: false,
+            respectKeyboardSwitching: false
+        )
+        engine.handleKeyboardSwitch(pointerWindow: terminal, newFrontmostPID: safari.pid)
+        _ = engine.handlePointerMoved(to: .init(x: 50, y: 50), timestamp: 1.0, settings: settings)
+
+        let res = engine.evaluate(
+            snapshot: makeSnapshot(
+                window: terminal,
+                frontmostPID: safari.pid,
+                frontmostAppName: "Safari",
+                isMouseButtonDown: true,
+                lastKeystrokeTime: 1.09,
+                isMenuOpen: true,
+                isSpotlightOpen: true,
+                isMissionControlActive: true,
+                isDialogOpen: true,
+                isFrontmostFullScreen: true
+            ),
+            timestamp: 1.1,
+            settings: settings
+        )
+        #expect(res.action == .performSwitch(target: terminal, configuredDelayMs: 100, timerFiredAt: 1.1))
+        #expect(res.entry == nil)
+
+        // Reset clears all tracked state, and moving while paused cancels any pending timer once
+        settings.enabled = true
+        _ = engine.handlePointerMoved(to: .init(x: 80, y: 80), timestamp: 2.0, settings: settings)
+        #expect(engine.isTimerPending == true)
+        settings.enabled = false
+        #expect(engine.handlePointerMoved(to: .init(x: 90, y: 90), timestamp: 2.1, settings: settings) == .cancelTimer)
+        #expect(engine.handlePointerMoved(to: .init(x: 100, y: 100), timestamp: 2.2, settings: settings) == .none)
+
+        engine.reset()
+        #expect(engine.lastMovementAnchor == nil)
+        #expect(engine.lastObservedWindowKey == nil)
+        #expect(engine.keyboardSwitchBlockedWindowKey == nil)
+        #expect(engine.isTimerPending == false)
+    }
+
+    @Test("Switch results handle raiseFailed/targetGone, rules fallback, and SettingsStore error paths")
+    func remainingCoreEdgeCases() throws {
+        let engine = DecisionEngine()
+        let failed = engine.recordSwitchResult(
+            target: terminal,
+            configuredDelayMs: 100,
+            timerFiredAt: 1.0,
+            completedAt: 1.02,
+            frontmostAppBefore: "Safari",
+            result: .raiseFailed(detail: "cannotComplete (-25204)")
+        )
+        #expect(failed.outcome == .failed)
+        #expect(failed.reason == .raiseFailed(detail: "cannotComplete (-25204)"))
+
+        let gone = engine.recordSwitchResult(
+            target: terminal,
+            configuredDelayMs: 100,
+            timerFiredAt: 2.0,
+            completedAt: 2.01,
+            frontmostAppBefore: "Safari",
+            result: .targetGone
+        )
+        #expect(gone.outcome == .failed)
+        #expect(gone.reason == .targetWindowGone)
+
+        // Rule matching: bundle ID wins over app name; app name fallback works; removeRule removes cleanly
+        var settings = WindowFlowSettings()
+        settings.upsertRule(AppRule(key: "Safari", appName: "Safari", excluded: false, customDelayMs: 250))
+        settings.upsertRule(AppRule(key: "com.apple.Safari", appName: "Safari", excluded: true))
+        #expect(settings.rule(for: safari)?.excluded == true)
+        let bundlelessSafari = WindowIdentifier(pid: 101, bundleIdentifier: nil, appName: "Safari", windowID: 1)
+        #expect(settings.rule(for: bundlelessSafari)?.customDelayMs == 250)
+        settings.removeRule(key: "com.apple.Safari")
+        #expect(settings.rule(for: safari)?.customDelayMs == 250)
+
+        // Export/import JSON round-trip & corrupted file fallback
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("WindowFlowEdge-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        let badURL = tmpDir.appendingPathComponent("corrupt.json")
+        try Data("{not json".utf8).write(to: badURL)
+        let store = SettingsStore(fileURL: badURL)
+        #expect(store.load() == WindowFlowSettings())
+
+        let exported = try store.exportJSON(settings)
+        let imported = try store.importJSON(exported)
+        #expect(imported == settings)
+
+        // Paused summary formatting
+        let summary = DecisionReason.pausedUntil(Date(timeIntervalSince1970: 1_700_000_000)).summary
+        #expect(summary.hasPrefix("Paused until "))
+    }
 }
