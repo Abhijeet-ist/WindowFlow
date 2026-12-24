@@ -63,11 +63,31 @@ if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
         fi
         sleep 0.2
     done
+    if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
+        echo "Error: $APP_NAME did not stop; refusing to replace $INSTALL_PATH." >&2
+        echo "Quit $APP_NAME manually and rerun this script." >&2
+        exit 1
+    fi
 fi
 
-rm -rf "$INSTALL_PATH"
-ditto "$DIST_BUNDLE" "$INSTALL_PATH"
-touch "$INSTALL_PATH"
+INSTALL_DIR="$(dirname "$INSTALL_PATH")"
+NEED_SUDO=false
+if [ ! -w "$INSTALL_DIR" ] || { [ -e "$INSTALL_PATH" ] && [ ! -w "$INSTALL_PATH" ]; }; then
+    echo "Administrator privileges are required to install into $INSTALL_PATH (you may be prompted for your password)."
+    NEED_SUDO=true
+fi
+
+run_install_cmd() {
+    if [ "$NEED_SUDO" = true ]; then
+        sudo "$@"
+    else
+        "$@"
+    fi
+}
+
+run_install_cmd rm -rf "$INSTALL_PATH"
+run_install_cmd ditto "$DIST_BUNDLE" "$INSTALL_PATH"
+run_install_cmd touch "$INSTALL_PATH"
 
 echo "==> [4/4] Installed $APP_NAME ($BUILD_CONFIG) at: $INSTALL_PATH"
 if [ "$OPEN_AFTER" = true ]; then
