@@ -247,6 +247,12 @@ public struct WindowFlowSettings: Equatable, Sendable, Codable {
         if let pausedUntil, pausedUntil > now { return true }
         return false
     }
+
+    /// Seconds remaining until a timed pause expires, or `nil` if manually disabled or not paused.
+    public func remainingPauseInterval(at now: Date) -> TimeInterval? {
+        guard enabled, let pausedUntil, pausedUntil > now else { return nil }
+        return pausedUntil.timeIntervalSince(now)
+    }
 }
 
 public enum BusyReason: String, Equatable, Hashable, Sendable, Codable {

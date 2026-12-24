@@ -27,6 +27,8 @@ public final class AppCoordinator {
     private var dwellTimer: DispatchSourceTimer?
     private var permissionTimer: Timer?
     private var pickerTimer: Timer?
+    private var pauseExpiryTimer: DispatchSourceTimer?
+    private var wakeObserver: NSObjectProtocol?
 
     public init(settingsStore: SettingsStore = SettingsStore()) {
         self.settingsStore = settingsStore
@@ -37,7 +39,15 @@ public final class AppCoordinator {
         refreshFrontmostApp()
         configureCallbacks()
         startPermissionWatcher()
+        observeSystemWake()
         syncMonitoringState()
+    }
+
+    isolated deinit {
+        pauseExpiryTimer?.cancel()
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
     }
 
     public enum StatusIconState: Equatable, Sendable {
@@ -289,14 +299,33 @@ public final class AppCoordinator {
         }
     }
 
+    private func observeSystemWake() {
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncMonitoringState()
+            }
+        }
+    }
+
     private func refreshFrontmostApp() {
         let front = NSWorkspace.shared.frontmostApplication
         frontmostAppName = front?.localizedName ?? "—"
         frontmostBundleID = front?.bundleIdentifier
     }
 
-    private func syncMonitoringState() {
-        let shouldMonitor = isAccessibilityTrusted && settings.enabled && !isCurrentlyPaused
+    private func syncMonitoringState(now: Date = Date()) {
+        if settings.enabled, let pausedUntil = settings.pausedUntil, pausedUntil <= now {
+            settings.pausedUntil = nil
+            try? settingsStore.save(settings)
+        }
+
+        syncPauseExpiryTimer(now: now)
+
+        let shouldMonitor = isAccessibilityTrusted && settings.enabled && !settings.isPaused(at: now)
         if shouldMonitor && !isMonitoring {
             inputMonitor.start()
             isMonitoring = true
@@ -305,6 +334,23 @@ public final class AppCoordinator {
             inputMonitor.stop()
             isMonitoring = false
         }
+    }
+
+    private func syncPauseExpiryTimer(now: Date) {
+        pauseExpiryTimer?.cancel()
+        pauseExpiryTimer = nil
+
+        guard let remaining = settings.remainingPauseInterval(at: now) else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(wallDeadline: .now() + remaining, leeway: .seconds(1))
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                self?.pauseExpiryTimer = nil
+                self?.syncMonitoringState()
+            }
+        }
+        pauseExpiryTimer = timer
+        timer.resume()
     }
 
     private func handleEngineAction(_ action: EngineAction) {

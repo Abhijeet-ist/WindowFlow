@@ -270,4 +270,30 @@ struct DecisionEngineTests {
         #expect(report.contains("# WindowFlow Inspector Report"))
         #expect(report.contains("Recent decisions (5):"))
     }
+
+    @Test("Pause expiry interval handles active pause, expired pause, and disabled state")
+    func pauseExpiryInterval() {
+        let now = Date(timeIntervalSince1970: 10_000)
+
+        var settings = WindowFlowSettings(enabled: true, pausedUntil: now.addingTimeInterval(3600))
+        #expect(settings.remainingPauseInterval(at: now) == 3600)
+        #expect(settings.isPaused(at: now) == true)
+
+        // Halfway through pause (e.g., after sleep/wake or restart)
+        let later = now.addingTimeInterval(1800)
+        #expect(settings.remainingPauseInterval(at: later) == 1800)
+
+        // Exactly at expiry or past expiry
+        let atExpiry = now.addingTimeInterval(3600)
+        #expect(settings.remainingPauseInterval(at: atExpiry) == nil)
+        #expect(settings.isPaused(at: atExpiry) == false)
+
+        let afterExpiry = now.addingTimeInterval(3601)
+        #expect(settings.remainingPauseInterval(at: afterExpiry) == nil)
+        #expect(settings.isPaused(at: afterExpiry) == false)
+
+        // Manually disabled takes precedence — no auto-resume timer should be scheduled
+        settings.enabled = false
+        #expect(settings.remainingPauseInterval(at: now) == nil)
+    }
 }
