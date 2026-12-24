@@ -264,11 +264,117 @@ public enum BusyReason: String, Equatable, Hashable, Sendable, Codable {
     case fullScreenActive
 }
 
+public struct WindowBounds: Equatable, Hashable, Sendable, Codable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    public func contains(_ point: PointerPoint, tolerance: Double = 0) -> Bool {
+        point.x >= x - tolerance &&
+        point.x <= x + width + tolerance &&
+        point.y >= y - tolerance &&
+        point.y <= y + height + tolerance
+    }
+
+    public func approximatelyEquals(_ other: WindowBounds, tolerance: Double = 2.0) -> Bool {
+        abs(x - other.x) <= tolerance &&
+        abs(y - other.y) <= tolerance &&
+        abs(width - other.width) <= tolerance &&
+        abs(height - other.height) <= tolerance
+    }
+}
+
+public struct WindowMatchQuery: Equatable, Sendable {
+    public var pid: Int32
+    public var bounds: WindowBounds?
+    public var title: String?
+
+    public init(pid: Int32, bounds: WindowBounds?, title: String?) {
+        self.pid = pid
+        self.bounds = bounds
+        self.title = title
+    }
+}
+
+public struct WindowMatchCandidate: Equatable, Sendable {
+    public var index: Int
+    public var pid: Int32
+    public var bounds: WindowBounds?
+    public var title: String?
+
+    public init(index: Int, pid: Int32, bounds: WindowBounds?, title: String?) {
+        self.index = index
+        self.pid = pid
+        self.bounds = bounds
+        self.title = title
+    }
+}
+
+/// Public-API window matcher used to correlate CoreGraphics and Accessibility windows
+/// by PID, position, size, and title. Returns `nil` when ambiguous — never falls back to `first`.
+public enum WindowMatcher {
+    public static func bestMatchIndex(
+        query: WindowMatchQuery,
+        candidates: [WindowMatchCandidate],
+        tolerance: Double = 2.0
+    ) -> Int? {
+        let samePID = candidates.filter { $0.pid == query.pid }
+        guard !samePID.isEmpty else { return nil }
+
+        let normalizedTitle = query.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasTitle = normalizedTitle.map { !$0.isEmpty } ?? false
+
+        if let targetBounds = query.bounds {
+            let boundsMatches = samePID.filter { candidate in
+                candidate.bounds?.approximatelyEquals(targetBounds, tolerance: tolerance) == true
+            }
+            if boundsMatches.count == 1 {
+                return boundsMatches[0].index
+            }
+            if boundsMatches.count > 1 {
+                if hasTitle, let title = normalizedTitle {
+                    let exactTitle = boundsMatches.filter {
+                        $0.title?.trimmingCharacters(in: .whitespacesAndNewlines) == title
+                    }
+                    if exactTitle.count == 1 {
+                        return exactTitle[0].index
+                    }
+                }
+                return nil
+            }
+        }
+
+        if hasTitle, let title = normalizedTitle {
+            let titleMatches = samePID.filter {
+                $0.title?.trimmingCharacters(in: .whitespacesAndNewlines) == title
+            }
+            if titleMatches.count == 1 {
+                return titleMatches[0].index
+            }
+        }
+
+        if query.bounds == nil && samePID.count == 1 {
+            return samePID[0].index
+        }
+
+        return nil
+    }
+}
+
 public struct EnvironmentSnapshot: Equatable, Sendable {
     public var pointer: PointerPoint
     public var windowUnderPointer: WindowIdentifier?
     public var frontmostPID: Int32?
     public var frontmostAppName: String?
+    public var frontmostWindowKey: String?
     public var isPauseKeyHeld: Bool
     public var isMouseButtonDown: Bool
     public var lastKeystrokeTime: TimeInterval?
@@ -284,6 +390,7 @@ public struct EnvironmentSnapshot: Equatable, Sendable {
         windowUnderPointer: WindowIdentifier?,
         frontmostPID: Int32? = nil,
         frontmostAppName: String? = nil,
+        frontmostWindowKey: String? = nil,
         isPauseKeyHeld: Bool = false,
         isMouseButtonDown: Bool = false,
         lastKeystrokeTime: TimeInterval? = nil,
@@ -298,6 +405,7 @@ public struct EnvironmentSnapshot: Equatable, Sendable {
         self.windowUnderPointer = windowUnderPointer
         self.frontmostPID = frontmostPID
         self.frontmostAppName = frontmostAppName
+        self.frontmostWindowKey = frontmostWindowKey
         self.isPauseKeyHeld = isPauseKeyHeld
         self.isMouseButtonDown = isMouseButtonDown
         self.lastKeystrokeTime = lastKeystrokeTime

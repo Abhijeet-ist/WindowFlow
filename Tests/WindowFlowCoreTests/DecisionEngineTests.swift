@@ -296,4 +296,118 @@ struct DecisionEngineTests {
         settings.enabled = false
         #expect(settings.remainingPauseInterval(at: now) == nil)
     }
+
+    @Test("Step 4: Already frontmost compares windows, not only apps")
+    func step4AlreadyFrontmostComparesWindows() {
+        let engine = DecisionEngine()
+        let settings = WindowFlowSettings(hoverDelayMs: 100)
+
+        let safariWin1 = WindowIdentifier(
+            pid: 101,
+            bundleIdentifier: "com.apple.Safari",
+            appName: "Safari",
+            windowID: 10,
+            windowTitle: "Tab A",
+            role: .standardWindow
+        )
+        let safariWin2 = WindowIdentifier(
+            pid: 101,
+            bundleIdentifier: "com.apple.Safari",
+            appName: "Safari",
+            windowID: 20,
+            windowTitle: "Tab B",
+            role: .standardWindow
+        )
+
+        // Same app AND same frontmost window -> skip silently
+        _ = engine.handlePointerMoved(to: .init(x: 10, y: 10), timestamp: 1.0, settings: settings)
+        let sameWin = engine.evaluate(
+            snapshot: EnvironmentSnapshot(
+                pointer: .init(x: 10, y: 10),
+                windowUnderPointer: safariWin1,
+                frontmostPID: 101,
+                frontmostAppName: "Safari",
+                frontmostWindowKey: safariWin1.identityKey
+            ),
+            timestamp: 1.1,
+            settings: settings
+        )
+        #expect(sameWin.action == .none)
+        #expect(sameWin.entry == nil)
+
+        // Same app, DIFFERENT frontmost window -> must switch!
+        _ = engine.handlePointerMoved(to: .init(x: 300, y: 300), timestamp: 2.0, settings: settings)
+        let otherWin = engine.evaluate(
+            snapshot: EnvironmentSnapshot(
+                pointer: .init(x: 300, y: 300),
+                windowUnderPointer: safariWin2,
+                frontmostPID: 101,
+                frontmostAppName: "Safari",
+                frontmostWindowKey: safariWin1.identityKey
+            ),
+            timestamp: 2.1,
+            settings: settings
+        )
+        #expect(otherWin.action == .performSwitch(target: safariWin2, configuredDelayMs: 100, timerFiredAt: 2.1))
+
+        // Unknown frontmostWindowKey falls back to PID comparison
+        _ = engine.handlePointerMoved(to: .init(x: 400, y: 400), timestamp: 3.0, settings: settings)
+        let unknownFront = engine.evaluate(
+            snapshot: EnvironmentSnapshot(
+                pointer: .init(x: 400, y: 400),
+                windowUnderPointer: safariWin1,
+                frontmostPID: 101,
+                frontmostAppName: "Safari",
+                frontmostWindowKey: nil
+            ),
+            timestamp: 3.1,
+            settings: settings
+        )
+        #expect(unknownFront.action == .none)
+    }
+
+    @Test("WindowMatcher matches by PID, bounds, and title without falling back to first on ambiguity")
+    func windowMatcherPublicMatching() {
+        let winA = WindowMatchCandidate(
+            index: 0,
+            pid: 500,
+            bounds: WindowBounds(x: 100, y: 100, width: 800, height: 600),
+            title: "Project A"
+        )
+        let winB = WindowMatchCandidate(
+            index: 1,
+            pid: 500,
+            bounds: WindowBounds(x: 200, y: 150, width: 800, height: 600),
+            title: "Project B"
+        )
+
+        // Exact bounds match (with minor rounding tolerance) picks winB, NOT first
+        let targetB = WindowMatchQuery(
+            pid: 500,
+            bounds: WindowBounds(x: 201, y: 150, width: 800, height: 600),
+            title: nil
+        )
+        #expect(WindowMatcher.bestMatchIndex(query: targetB, candidates: [winA, winB]) == 1)
+
+        // Identical bounds, disambiguated by non-empty title
+        let dup1 = WindowMatchCandidate(index: 0, pid: 500, bounds: WindowBounds(x: 100, y: 100, width: 800, height: 600), title: "Notes")
+        let dup2 = WindowMatchCandidate(index: 1, pid: 500, bounds: WindowBounds(x: 100, y: 100, width: 800, height: 600), title: "Docs")
+        let targetDocs = WindowMatchQuery(pid: 500, bounds: WindowBounds(x: 100, y: 100, width: 800, height: 600), title: "Docs")
+        #expect(WindowMatcher.bestMatchIndex(query: targetDocs, candidates: [dup1, dup2]) == 1)
+
+        // Ambiguous (identical bounds, missing/equal titles) -> MUST return nil, never 0
+        let ambiguousQuery = WindowMatchQuery(pid: 500, bounds: WindowBounds(x: 100, y: 100, width: 800, height: 600), title: nil)
+        #expect(WindowMatcher.bestMatchIndex(query: ambiguousQuery, candidates: [dup1, dup2]) == nil)
+
+        // Different PID -> nil
+        let wrongPID = WindowMatchQuery(pid: 999, bounds: WindowBounds(x: 100, y: 100, width: 800, height: 600), title: "Project A")
+        #expect(WindowMatcher.bestMatchIndex(query: wrongPID, candidates: [winA, winB]) == nil)
+
+        // No bounds and multiple candidates without unique title -> nil
+        let noBounds = WindowMatchQuery(pid: 500, bounds: nil, title: nil)
+        #expect(WindowMatcher.bestMatchIndex(query: noBounds, candidates: [winA, winB]) == nil)
+
+        // Single candidate with matching PID and no bounds -> unambiguous match
+        #expect(WindowMatcher.bestMatchIndex(query: noBounds, candidates: [winA]) == 0)
+    }
 }

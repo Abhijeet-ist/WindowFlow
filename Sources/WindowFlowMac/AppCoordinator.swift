@@ -353,16 +353,35 @@ public final class AppCoordinator {
         timer.resume()
     }
 
-    private func handleEngineAction(_ action: EngineAction) {
+    private func handleEngineAction(
+        _ action: EngineAction,
+        targetBounds: WindowBounds? = nil,
+        targetToken: UInt64? = nil
+    ) {
         switch action {
         case .none:
-            break
+            releaseTargetToken(targetToken)
         case .cancelTimer:
+            releaseTargetToken(targetToken)
             cancelDwellTimer()
         case .scheduleTimer(let afterMs):
+            releaseTargetToken(targetToken)
             scheduleDwellTimer(afterMs: afterMs)
         case .performSwitch(let target, let configuredDelayMs, let timerFiredAt):
-            executeSwitch(target: target, configuredDelayMs: configuredDelayMs, timerFiredAt: timerFiredAt)
+            executeSwitch(
+                target: target,
+                configuredDelayMs: configuredDelayMs,
+                timerFiredAt: timerFiredAt,
+                targetBounds: targetBounds,
+                targetToken: targetToken
+            )
+        }
+    }
+
+    private func releaseTargetToken(_ token: UInt64?) {
+        guard let token else { return }
+        windowService.queue.async { [weak self] in
+            self?.windowService.releaseCapturedTarget(token: token)
         }
     }
 
@@ -394,7 +413,7 @@ public final class AppCoordinator {
 
         windowService.queue.async { [weak self] in
             guard let self else { return }
-            let snapshot = self.windowService.captureSnapshot(
+            let captured = self.windowService.captureSnapshotWithHandle(
                 appKitPoint: mouse,
                 isPauseKeyHeld: pauseHeld,
                 isMouseButtonDown: buttonDown,
@@ -405,7 +424,7 @@ public final class AppCoordinator {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let result = self.engine.evaluate(
-                    snapshot: snapshot,
+                    snapshot: captured.snapshot,
                     timestamp: timestamp,
                     settings: settingsCopy,
                     now: now
@@ -413,7 +432,11 @@ public final class AppCoordinator {
                 if let entry = result.entry {
                     self.recordEntry(entry)
                 }
-                self.handleEngineAction(result.action)
+                self.handleEngineAction(
+                    result.action,
+                    targetBounds: captured.targetBounds,
+                    targetToken: captured.targetToken
+                )
             }
         }
     }
@@ -421,14 +444,20 @@ public final class AppCoordinator {
     private func executeSwitch(
         target: WindowIdentifier,
         configuredDelayMs: Int,
-        timerFiredAt: TimeInterval
+        timerFiredAt: TimeInterval,
+        targetBounds: WindowBounds? = nil,
+        targetToken: UInt64? = nil
     ) {
         let frontBefore = frontmostAppName
         inputMonitor.expectWindowFlowActivation(pid: target.pid)
 
         windowService.queue.async { [weak self] in
             guard let self else { return }
-            let result = self.windowService.raiseAndActivate(target: target)
+            let result = self.windowService.raiseAndActivate(
+                target: target,
+                targetBounds: targetBounds,
+                targetToken: targetToken
+            )
             let completedAt = ProcessInfo.processInfo.systemUptime
 
             Task { @MainActor [weak self] in

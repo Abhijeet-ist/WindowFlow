@@ -161,8 +161,15 @@ public final class DecisionEngine: @unchecked Sendable {
         }
 
         if let frontPID = snapshot.frontmostPID, target.pid == frontPID {
-            lastObservedWindowKey = targetKey
-            return skip(.alreadyFrontmost, target: target, record: false)
+            if let frontWindowKey = snapshot.frontmostWindowKey {
+                if frontWindowKey == targetKey {
+                    lastObservedWindowKey = targetKey
+                    return skip(.alreadyFrontmost, target: target, record: false)
+                }
+            } else {
+                lastObservedWindowKey = targetKey
+                return skip(.alreadyFrontmost, target: target, record: false)
+            }
         }
 
         if let lastKey = lastObservedWindowKey, lastKey == targetKey, pendingTargetKey != targetKey {
